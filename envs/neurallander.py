@@ -15,7 +15,7 @@ HORIZONTAL_LIMIT = 2.0
 HORIZONTAL_CORNER = np.sqrt(2.0) * HORIZONTAL_LIMIT
 VERTICAL_MIN = HORIZONTAL_CORNER / np.tan(np.pi / 6.0)
 VERTICAL_MAX = np.sqrt((1.7 * GRAVITY)**2 - HORIZONTAL_CORNER**2)
-WEIGHTS_PATH = Path(__file__).with_name("assets") / "Fa_net_12_3_full_Lip16.pth"
+WEIGHTS_PATH = Path(__file__).parent / "assets" / "neurallander" / "Fa_net_12_3_full_Lip16.pth"
 
 
 class NeuralLanderEnv(TrackingEnv):
@@ -51,28 +51,49 @@ class NeuralLanderEnv(TrackingEnv):
         limit = np.array([1.0, 1.0, 0.35, 0.35, 0.35, 0.15])
         return xref_0, xref_0 + self.np_random.uniform(-limit, limit)
 
-    def aerodynamic_force(self, state):
+    def aerodynamic_force(self, x):
         # Network inputs are height, velocity, level attitude, and four rotor speeds.
-        features = np.array([state[2] + DRONE_HEIGHT, *state[3:], 0.0, 0.0, 0.0, 1.0, *([ROTOR_SPEED] * 4)],
-                            dtype=np.float32)
+        rotor_features = np.broadcast_to(
+            (0.0, 0.0, 0.0, 1.0, *([ROTOR_SPEED] * 4)), (*x.shape[:-1], 8)
+        )
+        features = np.concatenate(
+            (x[..., 2:3] + DRONE_HEIGHT, x[..., 3:], rotor_features), axis=-1, dtype=np.float32
+        )
         for weights, bias in self.layers[:-1]:
-            features = np.maximum(weights @ features + bias, 0.0)
+            features = np.maximum(features @ weights.T + bias, 0.0)
         weights, bias = self.layers[-1]
-        return weights @ features + bias
+        return features @ weights.T + bias
 
     def reference_trim(self, xref_0):
         return -self.aerodynamic_force(xref_0) / MASS
 
-    def dynamics(self, state, u):
+    def dynamics(self, x, u):
         # x_dot = f(x) + B(x)U
-        return np.concatenate((state[3:], self.aerodynamic_force(state) / MASS + u))
+        return np.concatenate((x[..., 3:], self.aerodynamic_force(x) / MASS + u), axis=-1)
 
-    def failed(self, state):
+    def failed(self, x):
         low, high = self.x_bounds
-        outside = ((state < low) | (state > high)).any(axis=-1)
-        return outside | (state[..., 2] <= 0.0)
+        outside = ((x < low) | (x > high)).any(axis=-1)
+        return outside | (x[..., 2] <= 0.0)
 
-    def project(self, state):
+    def project(self, x):
         low, high = self.x_bounds
-        state[2:] = np.clip(state[2:], low[2:], high[2:])
-        return state
+        x[2:] = np.clip(x[2:], low[2:], high[2:])
+        return x
+
+
+class LearnedNeuralLanderEnv(NeuralLanderEnv):
+    def __init__(self, model, **kwargs):
+        super().__init__(**kwargs)
+        # f, B = model(x,u)
+        self.model = model
+
+    def get_f_and_B(self, x, u):
+        with torch.no_grad():
+            f, B = self.model(x, u)
+        return np.asarray(f), np.asarray(B)
+
+    def dynamics(self, x, u):
+        # x_dot = f(x) + B(x)U
+        f, B = self.get_f_and_B(x, u)
+        return f + B @ u

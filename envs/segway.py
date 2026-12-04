@@ -1,6 +1,7 @@
 """Segway dynamics in state order [px, pitch, speed, pitch_rate]."""
 
 import numpy as np
+import torch
 
 from .tracking import TrackingEnv
 
@@ -25,23 +26,40 @@ class SegwayEnv(TrackingEnv):
 
     def initial_pair(self):
         # Sample a reference trajectory and an initial agent state
-        state = self.np_random.uniform([-2.0, 0.65, 0.0, -1.50], [2.0, 0.78, 0.05, -0.60])
-        state[1:] *= self.np_random.choice([-1.0, 1.0])
-        return np.zeros(4), state
+        x_0 = self.np_random.uniform([-2.0, 0.65, 0.0, -1.50], [2.0, 0.78, 0.05, -0.60])
+        x_0[1:] *= self.np_random.choice([-1.0, 1.0])
+        return np.zeros(4), x_0
 
-    def reference_control(self, state, excitation):
-        return excitation - self.reference_gain @ state
+    def reference_control(self, x, excitation):
+        return excitation - (x @ self.reference_gain)[..., None]
 
-    def dynamics(self, state, u):
+    def dynamics(self, x, u):
         # x_dot = f(x) + B(x)U
-        _, pitch, speed, pitch_rate = state
-        voltage = u[0]
+        _, pitch, speed, pitch_rate = np.moveaxis(x, -1, 0)
+        voltage = u[..., 0]
         c, s = np.cos(pitch), np.sin(pitch)
         dv = (c * (9.8 * s + 11.5 * speed) + 68.4 * speed - 1.2 * pitch_rate**2 * s) / (c - 24.7)
         dw = (-58.8 * speed * c - 243.5 * speed - s * (208.3 + pitch_rate**2 * c)) / (c**2 - 24.7)
         dv += (-1.8 * c - 10.9) / (c - 24.7) * voltage
         dw += (9.3 * c + 38.6) / (c**2 - 24.7) * voltage
-        return np.array([speed, pitch_rate, dv, dw])
+        return np.stack((speed, pitch_rate, dv, dw), axis=-1)
 
-    def failed(self, state):
-        return np.abs(state[..., 1]) >= self.x_bounds[1][1]
+    def failed(self, x):
+        return np.abs(x[..., 1]) >= self.x_bounds[1][1]
+
+
+class LearnedSegwayEnv(SegwayEnv):
+    def __init__(self, model, **kwargs):
+        super().__init__(**kwargs)
+        # f, B = model(x,u)
+        self.model = model
+
+    def get_f_and_B(self, x, u):
+        with torch.no_grad():
+            f, B = self.model(x, u)
+        return np.asarray(f), np.asarray(B)
+
+    def dynamics(self, x, u):
+        # x_dot = f(x) + B(x)U
+        f, B = self.get_f_and_B(x, u)
+        return f + B @ u

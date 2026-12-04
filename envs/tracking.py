@@ -11,33 +11,42 @@ class TrackingEnv(gym.Env):
     failure_penalty = 0.0
 
     def __init__(self):
-        # Define u space
-        u_low, u_high = np.asarray(self.u_bounds, dtype=np.float32)
-        self.u_dim = u_high.size
-        self.u_space = gym.spaces.Box(u_low, u_high)
-        
-        self.episode_steps = round(self.duration / self.dt)
-        x_dim = len(self.x_bounds[0]) + len(self.angle_indices)
-        spaces = {
-            key: gym.spaces.Box(-np.inf, np.inf, shape=(x_dim,), dtype=np.float32)
-            for key in ("x", "xref")
-        }
+        # Define x space
+        self.x_dim = len(self.x_bounds[0]) + len(self.angle_indices)
+        self.x_space = gym.spaces.Box(-np.inf, np.inf, shape=(self.x_dim,), dtype=np.float32)
+
+        # Define xref space
+        self.xref_space = gym.spaces.Box(-np.inf, np.inf, shape=(self.x_dim,), dtype=np.float32)
+
+        # Define xi space
         uref_low, uref_high = np.asarray(self.uref_bounds, dtype=np.float32)
         self._active_uref = uref_low < uref_high
         self._harmonic_uref = self._active_uref & (np.asarray(self.reference_excitation) != 0.0)
         harmonic_dim = np.count_nonzero(self._harmonic_uref)
+
         xi_dim = self.reference_harmonics * harmonic_dim + int(harmonic_dim > 0)
         if self.include_reference_trim:
             xi_dim += np.count_nonzero(self._active_uref)
         if xi_dim:
-            spaces["xi"] = gym.spaces.Box(-np.inf, np.inf, shape=(xi_dim,), dtype=np.float32)
-        self.observation_space = gym.spaces.Dict(spaces)
+            self.xi_space = gym.spaces.Box(-np.inf, np.inf, shape=(xi_dim,), dtype=np.float32)
 
-    @property
-    def action_space(self):
-        return self.u_space
+        self.observation_space = gym.spaces.Dict({
+            "x": self.x_space,
+            "xref": self.xref_space,
+            **({"xi": self.xi_space} if xi_dim else {}),
+        })
+
+        # Define u space
+        u_low, u_high = np.asarray(self.u_bounds, dtype=np.float32)
+        self.u_dim = u_high.size
+        self.u_space = gym.spaces.Box(u_low, u_high)
+        self.action_space = self.u_space
+
+        # Define episode length
+        self.episode_steps = round(self.duration / self.dt)
 
     def _embed(self, state):
+        # Embed each angle in the state on its unit circle to improve optimization.
         coordinates = []
         for index, value in enumerate(np.moveaxis(state, -1, 0)):
             if index in self.angle_indices:
@@ -54,15 +63,19 @@ class TrackingEnv(gym.Env):
         return next_state
 
     def failed(self, state):
+        # Check if the state is outside the tracking domain.
         return False
 
     def project(self, state):
+        # Project the state back into the tracking domain.
         return state
 
     def reference_trim(self, xref_0):
+        # Return a reference trim that keeps the reference trajectory inside the tracking domain.
         return 0.0
 
     def reference_control(self, state, excitation):
+        # Return a reference control that keeps the reference trajectory inside the tracking domain.
         return excitation
 
     def _draw_episode(self):
@@ -77,26 +90,37 @@ class TrackingEnv(gym.Env):
             excitations = harmonics @ weights + trim
 
             xref = np.empty((self.episode_steps + 1, xref_0.size))
+            uref = np.empty((self.episode_steps, self.u_dim))
             xref[0] = xref_0
             for i, excitation in enumerate(excitations):
-                uref = np.clip(self.reference_control(xref[i], excitation), uref_low, uref_high)
-                xref[i + 1] = self.integrate(xref[i], self.dynamics(xref[i], uref))
-            return xref, trim
+                uref[i] = np.clip(self.reference_control(xref[i], excitation), uref_low, uref_high)
+                xref[i + 1] = self.integrate(xref[i], self.dynamics(xref[i], uref[i]))
+            return xref, uref, trim
 
-        xref_low, xref_high = self.xref_bounds
+        def _validate_reference(xref):
+            xref_low, xref_high = self.xref_bounds
+            inside = ((xref >= xref_low) & (xref <= xref_high)).all()
+            if not inside or np.any(self.failed(xref)):
+                return False
+            return True
+
+        # Try 64 times to sample a valid reference trajectory inside the tracking domain
         for _ in range(64):
             xref_0, x_0 = self.initial_pair()
             weights = self.np_random.standard_normal((self.reference_harmonics, self.u_dim))
             weights *= self.reference_excitation / np.linalg.norm(weights, axis=0)
-            xref, trim = _rollout_reference(self, xref_0, weights)
+            xref, uref, trim = _rollout_reference(self, xref_0, weights)
 
             # check the ref traj is valid, if not try again
-            inside = ((xref >= xref_low) & (xref <= xref_high)).all()
-            if inside and not np.any(self.failed(xref)):
-                xi = weights[:, self._harmonic_uref].ravel()
-                if self.include_reference_trim:
-                    xi = np.concatenate((xi, np.asarray(trim)[self._active_uref]))
-                return x_0, xref, xi
+            if not _validate_reference(xref):
+                continue
+
+            # Since the reference trajectory is valid, find its context.
+            xi = weights[:, self._harmonic_uref].ravel()
+            if self.include_reference_trim:
+                xi = np.concatenate((xi, np.asarray(trim)[self._active_uref]))
+            return x_0, xref, uref, xi
+
         raise RuntimeError("Could not sample a reference trajectory inside the tracking domain")
 
     def _sample_gust(self):
@@ -128,15 +152,17 @@ class TrackingEnv(gym.Env):
         return {
             "tracking_error": self._tracking_error,
             "remaining_xrefs": self._xref[self._step:].copy(),
+            "remaining_urefs": self._uref[self._step:].copy(),
         }
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
-        self.state, self._xref, self._xi = self._draw_episode()
+        self.state, self._xref, self._uref, self._xi = self._draw_episode()
         self._step = 0
         self._sample_gust()
         self._tracking_error = self._squared_tracking_error()
-        return self._observe(), self._info()
+        info = self._info()
+        return self._observe(), {**info, "uref": info["remaining_urefs"]}
 
     def step(self, u):
         u = np.nan_to_num(u, nan=0.0, posinf=0.0, neginf=0.0)

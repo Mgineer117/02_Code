@@ -1,6 +1,7 @@
 """Quadrotor dynamics in state order [position, velocity, thrust, roll, pitch, yaw]."""
 
 import numpy as np
+import torch
 
 from .tracking import TrackingEnv
 
@@ -42,17 +43,34 @@ class QuadrotorEnv(TrackingEnv):
         limit = np.array([0.15, 0.15, 0.3, 0.15, 0.2, 0.3, 0.3, 0.15, 0.15, 0.5])
         return xref_0, xref_0 + self.np_random.uniform(-limit, limit)
 
-    def dynamics(self, state, u):
+    def dynamics(self, x, u):
         # x_dot = f(x) + B(x)U
-        thrust, roll, pitch = state[6:9]
-        acceleration = [
+        thrust, roll, pitch = np.moveaxis(x[..., 6:9], -1, 0)
+        acceleration = np.stack((
             -thrust * np.sin(pitch),
             thrust * np.cos(pitch) * np.sin(roll),
             thrust * np.cos(pitch) * np.cos(roll) - GRAVITY,
-        ]
-        return np.concatenate((state[3:6], acceleration, u))
+        ), axis=-1)
+        return np.concatenate((x[..., 3:6], acceleration, u), axis=-1)
 
-    def failed(self, state):
-        return (state[..., 2] <= self.x_bounds[0][2]) | (
-            np.cos(state[..., 7]) * np.cos(state[..., 8]) < np.cos(MAX_TILT)
+    def failed(self, x):
+        return (x[..., 2] <= self.x_bounds[0][2]) | (
+            np.cos(x[..., 7]) * np.cos(x[..., 8]) < np.cos(MAX_TILT)
         )
+
+
+class LearnedQuadrotorEnv(QuadrotorEnv):
+    def __init__(self, model, **kwargs):
+        super().__init__(**kwargs)
+        # f, B = model(x,u)
+        self.model = model
+
+    def get_f_and_B(self, x, u):
+        with torch.no_grad():
+            f, B = self.model(x, u)
+        return np.asarray(f), np.asarray(B)
+
+    def dynamics(self, x, u):
+        # x_dot = f(x) + B(x)U
+        f, B = self.get_f_and_B(x, u)
+        return f + B @ u
