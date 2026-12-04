@@ -7,7 +7,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import torch
-from contractionRL.dynamics.models import DynamicsModel
+from contractionRL.dynamics.models import DynamicsModelEnsemble
 from contractionRL.evaluator import evaluate_policy
 
 from stable_baselines3 import PPO
@@ -44,7 +44,7 @@ def main():
     eval_env = make_vec_env(ENVS[args.task], n_envs=args.num_envs, seed=args.seed)
 
     # Call dynamics model for each seed (will be pretrained ok?)
-    dynamics_model = DynamicsModel(x_dim=eval_env.observation_space.shape[0], u_dim=eval_env.action_space.shape[0])
+    dynamics_model = DynamicsModelEnsemble(x_dim=eval_env.get_attr("x_dim")[0], u_dim=eval_env.get_attr("u_dim")[0])
     checkpoint_path = Path(__file__).resolve().parent / "envs" / "assets" / args.task / f"{args.seed}.pth"
     dynamics_model.load_state_dict(torch.load(checkpoint_path))
 

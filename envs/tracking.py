@@ -12,7 +12,9 @@ class TrackingEnv(gym.Env):
 
     def __init__(self):
         # Define x space
-        self.x_dim = len(self.x_bounds[0]) + len(self.angle_indices)
+        self.raw_x_dim = len(self.x_bounds[0])
+
+        self.x_dim = self.x_dim + len(self.angle_indices)
         self.x_space = gym.spaces.Box(-np.inf, np.inf, shape=(self.x_dim,), dtype=np.float32)
 
         # Define xref space
@@ -40,10 +42,92 @@ class TrackingEnv(gym.Env):
         u_low, u_high = np.asarray(self.u_bounds, dtype=np.float32)
         self.u_dim = u_high.size
         self.u_space = gym.spaces.Box(u_low, u_high)
-        self.action_space = self.u_space
 
         # Define episode length
         self.episode_steps = round(self.duration / self.dt)
+
+    def reset(self, *, seed=None, options=None):
+        super().reset(seed=seed)
+        episode = self._draw_episode()
+        self.x, self.xref, self.uref, self.xi = episode["x_0"], episode["xref"], episode["uref"], episode["xi"]
+        self.raw_x, self.raw_xref = episode["raw_x_0"], episode["raw_xref"]
+
+        self._step = 0
+        self._sample_gust()
+        self._tracking_error = self._squared_tracking_error()
+        info = self._info()
+        return self._observe(), {**info, "uref": info["remaining_urefs"]}
+    
+    def step(self, u):
+        u = np.nan_to_num(u, nan=0.0, posinf=0.0, neginf=0.0)
+        u = np.clip(u, self.u_space.low, self.u_space.high)
+        if self._gust_steps == 0:
+            self._sample_gust()
+
+        # for eval_env, learned_dynamics = true_dynamics
+        derivative = self.learned_dynamics(self.raw_x, u) + self._gust
+        next_raw_x = self.integrate(self.raw_x, derivative)
+        finite = np.isfinite(derivative).all() and np.isfinite(next_raw_x).all()
+        terminated = bool(not finite or self.failed(next_raw_x))
+        if finite:
+            self.raw_x = self.project(next_raw_x)
+        self._step += 1
+        self._gust_steps -= 1
+
+        error = self._squared_tracking_error()
+        reward = self._tracking_error - error - self.failure_penalty * terminated
+        self._tracking_error = error
+        return self._observe(), reward, terminated, self._step == self.episode_steps, self._info()
+
+    def _draw_episode(self):
+        def _rollout_reference(self, raw_xref_0, weights):
+            uref_low, uref_high = np.asarray(self.uref_bounds, dtype=np.float32)
+
+            # Generate ref traj using sinusoidal uref
+            time = np.arange(self.episode_steps) * self.dt
+            harmonics = np.sin(2.0 * np.pi / self.duration * np.outer(time, np.arange(1, len(weights) + 1)))
+            # here, reference_trim allows stable start of the ref traj of neural lander
+            trim = self.reference_trim(raw_xref_0)
+            excitations = harmonics @ weights + trim
+
+            raw_xref = np.empty((self.episode_steps + 1, raw_xref_0.size))
+            uref = np.empty((self.episode_steps, self.u_dim))
+            raw_xref[0] = raw_xref_0
+            for i, excitation in enumerate(excitations):
+                uref[i] = np.clip(self.reference_control(raw_xref[i], excitation), uref_low, uref_high)
+                raw_xref[i + 1] = self.integrate(raw_xref[i], self.true_dynamics(raw_xref[i], uref[i]))
+            return raw_xref, uref, trim
+
+        def _validate_reference(xref):
+            xref_low, xref_high = self.xref_bounds
+            inside = ((xref >= xref_low) & (xref <= xref_high)).all()
+            if not inside or np.any(self.failed(xref)):
+                return False
+            return True
+
+        # Try 64 times to sample a valid reference trajectory inside the tracking domain
+        for _ in range(64):
+            raw_xref_0, raw_x_0 = self.initial_raw_pair()
+
+            weights = self.np_random.standard_normal((self.reference_harmonics, self.u_dim))
+            weights *= self.reference_excitation / np.linalg.norm(weights, axis=0)
+            raw_xref, uref, trim = _rollout_reference(self, raw_xref_0, weights)
+
+            # check the ref traj is valid, if not try again
+            if not _validate_reference(raw_xref):
+                continue
+
+            # embed xref and x_0 to improve optimization
+            xref = self._embed(raw_xref)
+            x_0 = self._embed(raw_x_0)
+
+            # Since the reference trajectory is valid, find its context.
+            xi = weights[:, self._harmonic_uref].ravel()
+            if self.include_reference_trim:
+                xi = np.concatenate((xi, np.asarray(trim)[self._active_uref]))
+            return {"x_0": x_0, "xref": xref, "uref": uref, "xi": xi, "raw_xref": raw_xref, "raw_xref_0": raw_xref_0, "raw_x_0": raw_x_0}
+
+        raise RuntimeError("Could not sample a reference trajectory inside the tracking domain")
 
     def _embed(self, state):
         # Embed each angle in the state on its unit circle to improve optimization.
@@ -55,12 +139,15 @@ class TrackingEnv(gym.Env):
                 coordinates.append(value)
         return np.stack(coordinates, axis=-1)
 
-    def integrate(self, state, derivative):
+    def integrate(self, raw_x, x_dot):
+        # check given x is raw_x, not embedded x
+        assert raw_x.shape[-1] == self.raw_x_dim, "Given x is not raw_x, but embedded x. Please provide raw_x."
+
         # Euler in physical coordinates advances each embedded angle on its unit circle.
-        next_state = state + self.dt * derivative
+        next_raw_x = raw_x + self.dt * x_dot
         angles = list(self.angle_indices)
-        next_state[angles] = (next_state[angles] + np.pi) % (2.0 * np.pi) - np.pi
-        return next_state
+        next_raw_x[angles] = (next_raw_x[angles] + np.pi) % (2.0 * np.pi) - np.pi
+        return next_raw_x
 
     def failed(self, state):
         # Check if the state is outside the tracking domain.
@@ -78,51 +165,6 @@ class TrackingEnv(gym.Env):
         # Return a reference control that keeps the reference trajectory inside the tracking domain.
         return excitation
 
-    def _draw_episode(self):
-        def _rollout_reference(self, xref_0, weights):
-            uref_low, uref_high = np.asarray(self.uref_bounds, dtype=np.float32)
-
-            # Generate ref traj using sinusoidal uref
-            time = np.arange(self.episode_steps) * self.dt
-            harmonics = np.sin(2.0 * np.pi / self.duration * np.outer(time, np.arange(1, len(weights) + 1)))
-            # here, reference_trim allows stable start of the ref traj of neural lander
-            trim = self.reference_trim(xref_0)
-            excitations = harmonics @ weights + trim
-
-            xref = np.empty((self.episode_steps + 1, xref_0.size))
-            uref = np.empty((self.episode_steps, self.u_dim))
-            xref[0] = xref_0
-            for i, excitation in enumerate(excitations):
-                uref[i] = np.clip(self.reference_control(xref[i], excitation), uref_low, uref_high)
-                xref[i + 1] = self.integrate(xref[i], self.dynamics(xref[i], uref[i]))
-            return xref, uref, trim
-
-        def _validate_reference(xref):
-            xref_low, xref_high = self.xref_bounds
-            inside = ((xref >= xref_low) & (xref <= xref_high)).all()
-            if not inside or np.any(self.failed(xref)):
-                return False
-            return True
-
-        # Try 64 times to sample a valid reference trajectory inside the tracking domain
-        for _ in range(64):
-            xref_0, x_0 = self.initial_pair()
-            weights = self.np_random.standard_normal((self.reference_harmonics, self.u_dim))
-            weights *= self.reference_excitation / np.linalg.norm(weights, axis=0)
-            xref, uref, trim = _rollout_reference(self, xref_0, weights)
-
-            # check the ref traj is valid, if not try again
-            if not _validate_reference(xref):
-                continue
-
-            # Since the reference trajectory is valid, find its context.
-            xi = weights[:, self._harmonic_uref].ravel()
-            if self.include_reference_trim:
-                xi = np.concatenate((xi, np.asarray(trim)[self._active_uref]))
-            return x_0, xref, uref, xi
-
-        raise RuntimeError("Could not sample a reference trajectory inside the tracking domain")
-
     def _sample_gust(self):
         gust_low, gust_high = self.gust_bounds
         self._gust = self.np_random.uniform(gust_low, gust_high)
@@ -131,19 +173,21 @@ class TrackingEnv(gym.Env):
         self._gust_steps = min(int(1.0 / self.dt), max(1, hold_steps))
 
     def _observe(self):
+        self.x = self._embed(self.raw_x).astype(np.float32)
+
         observation = {
-            "x": self._embed(self.state).astype(np.float32),
-            "xref": self._embed(self._xref[self._step]).astype(np.float32),
+            "x": self.x,
+            "xref": self.xref[self._step],
         }
-        if self._xi.size:
-            xi = self._xi
+        if self.xi.size:
+            xi = self.xi
             if self._harmonic_uref.any():
                 xi = np.concatenate((xi, [self._step * self.dt]))
             observation["xi"] = xi.astype(np.float32)
         return observation
 
     def _squared_tracking_error(self):
-        error = self.state - self._xref[self._step]
+        error = self.raw_x - self.raw_xref[self._step]
         angles = list(self.angle_indices)
         error[angles] = (error[angles] + np.pi) % (2.0 * np.pi) - np.pi
         return float(np.square(error).sum())
@@ -151,34 +195,9 @@ class TrackingEnv(gym.Env):
     def _info(self):
         return {
             "tracking_error": self._tracking_error,
-            "remaining_xrefs": self._xref[self._step:].copy(),
-            "remaining_urefs": self._uref[self._step:].copy(),
+            "remaining_xrefs": self.xref[self._step:].copy(),
+            "remaining_raw_xrefs": self.raw_xref[self._step:].copy(),
+            "remaining_urefs": self.uref[self._step:].copy(),
         }
 
-    def reset(self, *, seed=None, options=None):
-        super().reset(seed=seed)
-        self.state, self._xref, self._uref, self._xi = self._draw_episode()
-        self._step = 0
-        self._sample_gust()
-        self._tracking_error = self._squared_tracking_error()
-        info = self._info()
-        return self._observe(), {**info, "uref": info["remaining_urefs"]}
-
-    def step(self, u):
-        u = np.nan_to_num(u, nan=0.0, posinf=0.0, neginf=0.0)
-        u = np.clip(u, self.u_space.low, self.u_space.high)
-        if self._gust_steps == 0:
-            self._sample_gust()
-        derivative = self.dynamics(self.state, u) + self._gust
-        next_state = self.integrate(self.state, derivative)
-        finite = np.isfinite(derivative).all() and np.isfinite(next_state).all()
-        terminated = bool(not finite or self.failed(next_state))
-        if finite:
-            self.state = self.project(next_state)
-        self._step += 1
-        self._gust_steps -= 1
-
-        error = self._squared_tracking_error()
-        reward = self._tracking_error - error - self.failure_penalty * terminated
-        self._tracking_error = error
-        return self._observe(), reward, terminated, self._step == self.episode_steps, self._info()
+    

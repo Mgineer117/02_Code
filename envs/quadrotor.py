@@ -34,7 +34,7 @@ class QuadrotorEnv(TrackingEnv):
     dt, duration = 0.025, 10.0
     failure_penalty = 10.0
 
-    def initial_pair(self):
+    def initial_raw_pair(self):
         # Sample a reference trajectory and an initial agent state
         xref_0 = self.np_random.uniform(
             [-5.0, -5.0, 9.0, -0.2, -0.2, -0.2, GRAVITY, 0.0, 0.0, 0.0],
@@ -43,15 +43,17 @@ class QuadrotorEnv(TrackingEnv):
         limit = np.array([0.15, 0.15, 0.3, 0.15, 0.2, 0.3, 0.3, 0.15, 0.15, 0.5])
         return xref_0, xref_0 + self.np_random.uniform(-limit, limit)
 
-    def dynamics(self, x, u):
+    def true_dynamics(self, raw_x, u):
         # x_dot = f(x) + B(x)U
-        thrust, roll, pitch = np.moveaxis(x[..., 6:9], -1, 0)
+        thrust, roll, pitch = np.moveaxis(raw_x[..., 6:9], -1, 0)
         acceleration = np.stack((
             -thrust * np.sin(pitch),
             thrust * np.cos(pitch) * np.sin(roll),
             thrust * np.cos(pitch) * np.cos(roll) - GRAVITY,
         ), axis=-1)
-        return np.concatenate((x[..., 3:6], acceleration, u), axis=-1)
+        return np.concatenate((raw_x[..., 3:6], acceleration, u), axis=-1)
+
+    learned_dynamics = true_dynamics
 
     def failed(self, x):
         return (x[..., 2] <= self.x_bounds[0][2]) | (
@@ -70,7 +72,7 @@ class LearnedQuadrotorEnv(QuadrotorEnv):
             f, B = self.model(x, u)
         return np.asarray(f), np.asarray(B)
 
-    def dynamics(self, x, u):
+    def learned_dynamics(self, x, u):
         # x_dot = f(x) + B(x)U
         f, B = self.get_f_and_B(x, u)
         return f + B @ u

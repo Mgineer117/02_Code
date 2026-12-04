@@ -21,17 +21,19 @@ class CarEnv(TrackingEnv):
 
     dt, duration = 0.03, 15.0
 
-    def initial_pair(self):
+    def initial_raw_pair(self):
         # Sample a reference trajectory and an initial agent state
         xref_0 = self.np_random.uniform([-20.0, -20.0, -1.0, 1.5], [20.0, 20.0, 1.0, 1.5])
         error = self.np_random.uniform([-1.0, -1.0, -1.0, -0.5], [1.0, 1.0, 1.0, 0.5])
         return xref_0, xref_0 + error
 
-    def dynamics(self, x, u):
+    def true_dynamics(self, raw_x, u):
         # x_dot = f(x) + B(x)U
-        _, _, yaw, speed = np.moveaxis(x, -1, 0)
+        _, _, yaw, speed = np.moveaxis(raw_x, -1, 0)
         yaw_rate, acceleration = np.moveaxis(u, -1, 0)
         return np.stack((speed * np.cos(yaw), speed * np.sin(yaw), yaw_rate, acceleration), axis=-1)
+
+    learned_dynamics = true_dynamics
 
     def project(self, x):
         low, high = self.x_bounds
@@ -50,7 +52,7 @@ class LearnedCarEnv(CarEnv):
             f, B = self.model(x, u)
         return np.asarray(f), np.asarray(B)
 
-    def dynamics(self, x, u):
+    def learned_dynamics(self, x, u):
         # x_dot = f(x) + B(x)U
         f, B = self.get_f_and_B(x, u)
         return f + B @ u

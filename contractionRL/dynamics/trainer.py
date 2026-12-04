@@ -41,7 +41,10 @@ def collect_reference_trajectories(eval_env, num_samples: int) -> dict[str, np.n
             x_dot[2:-2] = (windows @ fd_coeff) / denominator
 
             count = min(remaining, len(xref), len(uref))
-            samples["x"].append(xref[:count])
+
+            # we embed x to use continuous angle representation for training.
+            x_embedded = eval_env.env_method("_embed", xref[:count], indices=0)[0]
+            samples["x"].append(x_embedded.astype(np.float32))
             samples["u"].append(uref[:count])
             samples["x_dot"].append(x_dot[:count])
 
@@ -62,10 +65,6 @@ def train_dynamics_model(
     batch_size: int = 256
 ) -> DynamicsModelEnsemble:
     """Fit each ensemble member and save the best validation checkpoint."""
-    if num_samples < 2 or num_epochs < 1 or batch_size < 1:
-        raise ValueError("Need at least two samples, one epoch, and a positive batch size")
-    if not np.isfinite(learning_rate) or learning_rate <= 0:
-        raise ValueError("learning_rate must be positive and finite")
 
     # prepare training and validation data
     data = collect_reference_trajectories(eval_env, num_samples)
@@ -78,14 +77,15 @@ def train_dynamics_model(
     # prepare a test set for evaluation
     x_bounds = eval_env.get_attr("x_bounds", indices=0)[0]
     u_bounds = eval_env.get_attr("u_bounds", indices=0)[0]
-    test_x = np.random.uniform(*x_bounds, size=(num_samples, x.shape[1]))
+    test_x = np.random.uniform(*x_bounds, size=(num_samples, eval_env.get_attr("x_dim", indices=0)[0]))
+    test_x = eval_env.env_method("_embed", test_x, indices=0)[0]
     test_u = np.random.uniform(*u_bounds, size=(num_samples, u.shape[1]))
     test_x_dot = eval_env.env_method("dynamics", test_x, test_u, indices=0)[0]
     test_x, test_u, test_x_dot = (torch.as_tensor(values, dtype=torch.float32) for values in (test_x, test_u, test_x_dot))
 
     # prepare a model
-    model = DynamicsModelEnsemble(x.shape[1], u.shape[1])
-    optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
+    dynamics_model = DynamicsModelEnsemble(x_dim=eval_env.get_attr("x_dim")[0], x_embed_dim=eval_env.get_attr("x_embed_dim")[0], u_dim=eval_env.get_attr("u_dim")[0])
+    optimizer = torch.optim.Adam(dynamics_model.parameters(), lr=learning_rate)
     train_batches = DataLoader(TensorDataset(train_x, train_u, train_x_dot), batch_size=batch_size, shuffle=True)
     val_batches = DataLoader(TensorDataset(val_x, val_u, val_x_dot), batch_size=batch_size, shuffle=False)
     
@@ -96,7 +96,7 @@ def train_dynamics_model(
     for epoch in range(num_epochs):
         val_loss_history = []
         for x_batch, u_batch, x_dot_batch in train_batches:
-            f, B = model.predict_members(x_batch)
+            f, B = dynamics_model.predict_members(x_batch)
             prediction = f + (B @ u_batch.unsqueeze(-1)).squeeze(-1)
             # Square each member's error before averaging across members and samples.
             loss = (prediction - x_dot_batch).square().sum(dim=-1).mean()
@@ -108,7 +108,7 @@ def train_dynamics_model(
         with torch.no_grad():
             val_losses = []
             for x_batch, u_batch, x_dot_batch in val_batches:
-                f_val, B_val = model.predict_members(x_batch)
+                f_val, B_val = dynamics_model.predict_members(x_batch)
                 prediction_val = f_val + (B_val @ u_batch.unsqueeze(-1)).squeeze(-1)
                 val_loss = (prediction_val - x_dot_batch).square().sum(dim=-1).mean()
                 val_losses.append(val_loss.item())
@@ -117,7 +117,7 @@ def train_dynamics_model(
 
         # test loss
         with torch.no_grad():
-            f_test, B_test = model.predict_members(test_x)
+            f_test, B_test = dynamics_model.predict_members(test_x)
             prediction_test = f_test.mean(dim=0) + (B_test.mean(dim=0) @ test_u.unsqueeze(-1)).squeeze(-1)
             test_loss = (prediction_test - test_x_dot).square().sum(dim=-1).mean()
 
@@ -126,7 +126,7 @@ def train_dynamics_model(
 
         if val_loss < best_val_loss:
             best_val_loss = val_loss
-            best_model_state_dict = deepcopy(model.state_dict())
+            best_model_state_dict = deepcopy(dynamics_model.state_dict())
             patience_counter = 0
         else:
             patience_counter += 1
@@ -144,5 +144,5 @@ def train_dynamics_model(
         checkpoint.replace(save_path)
     print(f"Saved dynamics weights to {save_path}")
 
-    model.load_state_dict(best_model_state_dict)
-    return model.eval()
+    dynamics_model.load_state_dict(best_model_state_dict)
+    return dynamics_model.eval()

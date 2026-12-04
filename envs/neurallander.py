@@ -45,7 +45,7 @@ class NeuralLanderEnv(TrackingEnv):
         weights = torch.load(WEIGHTS_PATH, map_location="cpu", weights_only=True)
         self.layers = tuple((weights[f"fc{i}.weight"].numpy(), weights[f"fc{i}.bias"].numpy()) for i in range(1, 5))
 
-    def initial_pair(self):
+    def initial_raw_pair(self):
         # Sample a reference trajectory and an initial agent state
         xref_0 = self.np_random.uniform([-2.0, -2.0, 0.5, 0.25, 0.0, 0.0], [2.0, 2.0, 1.0, 0.25, 0.0, 0.0])
         limit = np.array([1.0, 1.0, 0.35, 0.35, 0.35, 0.15])
@@ -67,9 +67,11 @@ class NeuralLanderEnv(TrackingEnv):
     def reference_trim(self, xref_0):
         return -self.aerodynamic_force(xref_0) / MASS
 
-    def dynamics(self, x, u):
+    def true_dynamics(self, raw_x, u):
         # x_dot = f(x) + B(x)U
-        return np.concatenate((x[..., 3:], self.aerodynamic_force(x) / MASS + u), axis=-1)
+        return np.concatenate((raw_x[..., 3:], self.aerodynamic_force(raw_x) / MASS + u), axis=-1)
+
+    learned_dynamics = true_dynamics
 
     def failed(self, x):
         low, high = self.x_bounds
@@ -93,7 +95,8 @@ class LearnedNeuralLanderEnv(NeuralLanderEnv):
             f, B = self.model(x, u)
         return np.asarray(f), np.asarray(B)
 
-    def dynamics(self, x, u):
+    
+    def learned_dynamics(self, x, u):
         # x_dot = f(x) + B(x)U
         f, B = self.get_f_and_B(x, u)
         return f + B @ u

@@ -24,7 +24,7 @@ class SegwayEnv(TrackingEnv):
     dt, duration = 0.03, 15.0
     failure_penalty = 10.0
 
-    def initial_pair(self):
+    def initial_raw_pair(self):
         # Sample a reference trajectory and an initial agent state
         x_0 = self.np_random.uniform([-2.0, 0.65, 0.0, -1.50], [2.0, 0.78, 0.05, -0.60])
         x_0[1:] *= self.np_random.choice([-1.0, 1.0])
@@ -33,9 +33,9 @@ class SegwayEnv(TrackingEnv):
     def reference_control(self, x, excitation):
         return excitation - (x @ self.reference_gain)[..., None]
 
-    def dynamics(self, x, u):
+    def true_dynamics(self, raw_x, u):
         # x_dot = f(x) + B(x)U
-        _, pitch, speed, pitch_rate = np.moveaxis(x, -1, 0)
+        _, pitch, speed, pitch_rate = np.moveaxis(raw_x, -1, 0)
         voltage = u[..., 0]
         c, s = np.cos(pitch), np.sin(pitch)
         dv = (c * (9.8 * s + 11.5 * speed) + 68.4 * speed - 1.2 * pitch_rate**2 * s) / (c - 24.7)
@@ -43,6 +43,8 @@ class SegwayEnv(TrackingEnv):
         dv += (-1.8 * c - 10.9) / (c - 24.7) * voltage
         dw += (9.3 * c + 38.6) / (c**2 - 24.7) * voltage
         return np.stack((speed, pitch_rate, dv, dw), axis=-1)
+
+    learned_dynamics = true_dynamics
 
     def failed(self, x):
         return np.abs(x[..., 1]) >= self.x_bounds[1][1]
@@ -59,7 +61,7 @@ class LearnedSegwayEnv(SegwayEnv):
             f, B = self.model(x, u)
         return np.asarray(f), np.asarray(B)
 
-    def dynamics(self, x, u):
+    def learned_dynamics(self, x, u):
         # x_dot = f(x) + B(x)U
         f, B = self.get_f_and_B(x, u)
         return f + B @ u
