@@ -1,0 +1,14 @@
+{
+  "policy": "MultiInputPolicy",
+  "learning_rate": 0.0003,
+  "n_steps": 256,
+  "batch_size": 64,
+  "n_epochs": 10,
+  "gamma": 0.99,
+  "gae_lambda": 0.95,
+  "clip_range": 0.2,
+  "normalize_advantage": true,
+  "ent_coef": 0,
+  "vf_coef": 0.5,
+  "max_grad_norm": 0.5
+}

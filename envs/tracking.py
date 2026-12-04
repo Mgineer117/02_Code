@@ -1,0 +1,158 @@
+"""Single-plant Gymnasium tracking using the contractionRL 277ef968 benchmark."""
+
+import gymnasium as gym
+import numpy as np
+
+
+class TrackingEnv(gym.Env):
+    reference_harmonics = 5
+    reference_excitation = 1.0
+    include_reference_trim = False
+    failure_penalty = 0.0
+
+    def __init__(self):
+        # Define u space
+        u_low, u_high = np.asarray(self.u_bounds, dtype=np.float32)
+        self.u_dim = u_high.size
+        self.u_space = gym.spaces.Box(u_low, u_high)
+        
+        self.episode_steps = round(self.duration / self.dt)
+        x_dim = len(self.x_bounds[0]) + len(self.angle_indices)
+        spaces = {
+            key: gym.spaces.Box(-np.inf, np.inf, shape=(x_dim,), dtype=np.float32)
+            for key in ("x", "xref")
+        }
+        uref_low, uref_high = np.asarray(self.uref_bounds, dtype=np.float32)
+        self._active_uref = uref_low < uref_high
+        self._harmonic_uref = self._active_uref & (np.asarray(self.reference_excitation) != 0.0)
+        harmonic_dim = np.count_nonzero(self._harmonic_uref)
+        xi_dim = self.reference_harmonics * harmonic_dim + int(harmonic_dim > 0)
+        if self.include_reference_trim:
+            xi_dim += np.count_nonzero(self._active_uref)
+        if xi_dim:
+            spaces["xi"] = gym.spaces.Box(-np.inf, np.inf, shape=(xi_dim,), dtype=np.float32)
+        self.observation_space = gym.spaces.Dict(spaces)
+
+    @property
+    def action_space(self):
+        return self.u_space
+
+    def _embed(self, state):
+        coordinates = []
+        for index, value in enumerate(np.moveaxis(state, -1, 0)):
+            if index in self.angle_indices:
+                coordinates.extend((np.cos(value), np.sin(value)))
+            else:
+                coordinates.append(value)
+        return np.stack(coordinates, axis=-1)
+
+    def integrate(self, state, derivative):
+        # Euler in physical coordinates advances each embedded angle on its unit circle.
+        next_state = state + self.dt * derivative
+        angles = list(self.angle_indices)
+        next_state[angles] = (next_state[angles] + np.pi) % (2.0 * np.pi) - np.pi
+        return next_state
+
+    def failed(self, state):
+        return False
+
+    def project(self, state):
+        return state
+
+    def reference_trim(self, xref_0):
+        return 0.0
+
+    def reference_control(self, state, excitation):
+        return excitation
+
+    def _draw_episode(self):
+        def _rollout_reference(self, xref_0, weights):
+            uref_low, uref_high = np.asarray(self.uref_bounds, dtype=np.float32)
+
+            # Generate ref traj using sinusoidal uref
+            time = np.arange(self.episode_steps) * self.dt
+            harmonics = np.sin(2.0 * np.pi / self.duration * np.outer(time, np.arange(1, len(weights) + 1)))
+            # here, reference_trim allows stable start of the ref traj of neural lander
+            trim = self.reference_trim(xref_0)
+            excitations = harmonics @ weights + trim
+
+            xref = np.empty((self.episode_steps + 1, xref_0.size))
+            xref[0] = xref_0
+            for i, excitation in enumerate(excitations):
+                uref = np.clip(self.reference_control(xref[i], excitation), uref_low, uref_high)
+                xref[i + 1] = self.integrate(xref[i], self.dynamics(xref[i], uref))
+            return xref, trim
+
+        xref_low, xref_high = self.xref_bounds
+        for _ in range(64):
+            xref_0, x_0 = self.initial_pair()
+            weights = self.np_random.standard_normal((self.reference_harmonics, self.u_dim))
+            weights *= self.reference_excitation / np.linalg.norm(weights, axis=0)
+            xref, trim = _rollout_reference(self, xref_0, weights)
+
+            # check the ref traj is valid, if not try again
+            inside = ((xref >= xref_low) & (xref <= xref_high)).all()
+            if inside and not np.any(self.failed(xref)):
+                xi = weights[:, self._harmonic_uref].ravel()
+                if self.include_reference_trim:
+                    xi = np.concatenate((xi, np.asarray(trim)[self._active_uref]))
+                return x_0, xref, xi
+        raise RuntimeError("Could not sample a reference trajectory inside the tracking domain")
+
+    def _sample_gust(self):
+        gust_low, gust_high = self.gust_bounds
+        self._gust = self.np_random.uniform(gust_low, gust_high)
+        hold_seconds = self.np_random.uniform(0.0, 1.0)
+        hold_steps = int(np.ceil(hold_seconds / self.dt))
+        self._gust_steps = min(int(1.0 / self.dt), max(1, hold_steps))
+
+    def _observe(self):
+        observation = {
+            "x": self._embed(self.state).astype(np.float32),
+            "xref": self._embed(self._xref[self._step]).astype(np.float32),
+        }
+        if self._xi.size:
+            xi = self._xi
+            if self._harmonic_uref.any():
+                xi = np.concatenate((xi, [self._step * self.dt]))
+            observation["xi"] = xi.astype(np.float32)
+        return observation
+
+    def _squared_tracking_error(self):
+        error = self.state - self._xref[self._step]
+        angles = list(self.angle_indices)
+        error[angles] = (error[angles] + np.pi) % (2.0 * np.pi) - np.pi
+        return float(np.square(error).sum())
+
+    def _info(self):
+        return {
+            "tracking_error": self._tracking_error,
+            "remaining_xrefs": self._xref[self._step:].copy(),
+        }
+
+    def reset(self, *, seed=None, options=None):
+        super().reset(seed=seed)
+        self.state, self._xref, self._xi = self._draw_episode()
+        self._step = 0
+        self._sample_gust()
+        self._tracking_error = self._squared_tracking_error()
+        return self._observe(), self._info()
+
+    def step(self, u):
+        u = np.nan_to_num(u, nan=0.0, posinf=0.0, neginf=0.0)
+        u = np.clip(u, self.u_space.low, self.u_space.high)
+        if self._gust_steps == 0:
+            self._sample_gust()
+        derivative = self.dynamics(self.state, u) + self._gust
+        next_state = self.integrate(self.state, derivative)
+        finite = np.isfinite(derivative).all() and np.isfinite(next_state).all()
+        terminated = bool(not finite or self.failed(next_state))
+        if finite:
+            self.state = self.project(next_state)
+        self._step += 1
+        self._gust_steps -= 1
+
+        error = self._squared_tracking_error()
+        reward = self._tracking_error - error - self.failure_penalty * terminated
+        self._tracking_error = error
+        return self._observe(), reward, terminated, self._step == self.episode_steps, self._info()
