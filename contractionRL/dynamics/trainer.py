@@ -6,7 +6,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 
-from .models import DynamicsModel
+from .models import DynamicsModelEnsemble
 
 
 def collect_reference_trajectories(eval_env, num_samples: int) -> dict[str, np.ndarray]:
@@ -58,10 +58,10 @@ def train_dynamics_model(
     num_epochs: int,
     learning_rate: float,
     *,
-    batch_size: int = 256,
-    activation=torch.relu,
-) -> DynamicsModel:
-    """Fit one model and save its state dict. Repeat with other activations for an ensemble."""
+    env_name: str,
+    batch_size: int = 256
+) -> DynamicsModelEnsemble:
+    """Fit each ensemble member and save the best validation checkpoint."""
     if num_samples < 2 or num_epochs < 1 or batch_size < 1:
         raise ValueError("Need at least two samples, one epoch, and a positive batch size")
     if not np.isfinite(learning_rate) or learning_rate <= 0:
@@ -84,20 +84,21 @@ def train_dynamics_model(
     test_x, test_u, test_x_dot = (torch.as_tensor(values, dtype=torch.float32) for values in (test_x, test_u, test_x_dot))
 
     # prepare a model
-    model = DynamicsModel(x.shape[1], u.shape[1], activation=activation)
+    model = DynamicsModelEnsemble(x.shape[1], u.shape[1])
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
     train_batches = DataLoader(TensorDataset(train_x, train_u, train_x_dot), batch_size=batch_size, shuffle=True)
     val_batches = DataLoader(TensorDataset(val_x, val_u, val_x_dot), batch_size=batch_size, shuffle=False)
     
     # start training loop
-    patience = 10
+    patience = 50
     patience_counter = 0
     best_val_loss = float("inf")
-    for _ in range(num_epochs):
+    for epoch in range(num_epochs):
         val_loss_history = []
         for x_batch, u_batch, x_dot_batch in train_batches:
-            f, B, _ = model(x_batch)
+            f, B = model.predict_members(x_batch)
             prediction = f + (B @ u_batch.unsqueeze(-1)).squeeze(-1)
+            # Square each member's error before averaging across members and samples.
             loss = (prediction - x_dot_batch).square().sum(dim=-1).mean()
             optimizer.zero_grad()
             loss.backward()
@@ -107,7 +108,7 @@ def train_dynamics_model(
         with torch.no_grad():
             val_losses = []
             for x_batch, u_batch, x_dot_batch in val_batches:
-                f_val, B_val, _ = model(x_batch)
+                f_val, B_val = model.predict_members(x_batch)
                 prediction_val = f_val + (B_val @ u_batch.unsqueeze(-1)).squeeze(-1)
                 val_loss = (prediction_val - x_dot_batch).square().sum(dim=-1).mean()
                 val_losses.append(val_loss.item())
@@ -116,11 +117,12 @@ def train_dynamics_model(
 
         # test loss
         with torch.no_grad():
-            f_test, B_test, _ = model(test_x)
-            prediction_test = f_test + (B_test @ test_u.unsqueeze(-1)).squeeze(-1)
+            f_test, B_test = model.predict_members(test_x)
+            prediction_test = f_test.mean(dim=0) + (B_test.mean(dim=0) @ test_u.unsqueeze(-1)).squeeze(-1)
             test_loss = (prediction_test - test_x_dot).square().sum(dim=-1).mean()
 
-        print(f"Train Loss: {loss.item():.6f}, Validation Loss: {val_loss.item():.6f}, Test Loss: {test_loss.item():.6f}")
+        if epoch % 10 == 0 or epoch == num_epochs - 1:
+            print(f"Epochs: {epoch}, Train Loss: {loss.item():.6f}, Validation Loss: {val_loss.item():.6f}, Test Loss: {test_loss.item():.6f}")
 
         if val_loss < best_val_loss:
             best_val_loss = val_loss
@@ -133,8 +135,7 @@ def train_dynamics_model(
                 break
 
     seed = eval_env.get_attr("np_random_seed", indices=0)[0]
-    save_path = Path(__file__).resolve().parents[2] / "envs" / "assets" / "env" / f"{seed}.pth"
-    save_path = Path(save_path)
+    save_path = Path(__file__).resolve().parents[2] / "envs" / "assets" / env_name / f"{seed}.pth"
     save_path.parent.mkdir(parents=True, exist_ok=True)
     # safe save to avoid partial writes
     with TemporaryDirectory(dir=save_path.parent) as directory:

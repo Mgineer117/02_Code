@@ -2,12 +2,16 @@
 
 import argparse
 import json
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import torch
 from contractionRL.dynamics.models import DynamicsModel
+from contractionRL.evaluator import evaluate_policy
 
 from stable_baselines3 import PPO
+from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback
 from stable_baselines3.common.env_util import make_vec_env
 
 from envs import ENVS, LEARNED_ENVS
@@ -22,7 +26,7 @@ def config_check(parser, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--task", choices=ENVS, default="car")
-    parser.add_argument("--num_envs", type=int, default=4, help="We always assume vectorized environments, so this must be at least 2.")
+    parser.add_argument("--num_envs", type=int, default=64, help="We always assume vectorized environments, so this must be at least 2.")
     parser.add_argument("--num_timesteps", type=int, default=100_000, help="Total transitions across environments")
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
@@ -41,16 +45,28 @@ def main():
 
     # Call dynamics model for each seed (will be pretrained ok?)
     dynamics_model = DynamicsModel(x_dim=eval_env.observation_space.shape[0], u_dim=eval_env.action_space.shape[0])
-    dynamics_model.load_state_dict(torch.load(f"envs/assets/env/{args.seed}.pth"))
+    checkpoint_path = Path(__file__).resolve().parent / "envs" / "assets" / args.task / f"{args.seed}.pth"
+    dynamics_model.load_state_dict(torch.load(checkpoint_path))
 
     train_env = make_vec_env(LEARNED_ENVS[args.task], n_envs=args.num_envs, seed=args.seed, env_kwargs={"model": dynamics_model})
     
-    model = PPO(env=train_env, seed=args.seed, device="cpu", verbose=1, **ppo_config)
-    model.learn(total_timesteps=args.num_timesteps)
-
+    date_time = datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d_%H-%M-%S_%f")
+    log_dir = Path(__file__).resolve().parent / "logs" / args.task / "ppo" / str(args.seed) / date_time
+    freq = max(min(10_000, args.num_timesteps) // train_env.num_envs, 1)
+    callbacks = [
+        CheckpointCallback(save_freq=freq, save_path=str(log_dir / "checkpoints"), name_prefix="ppo"),
+        EvalCallback(eval_env, eval_freq=freq, log_path=str(log_dir), best_model_save_path=str(log_dir)),
+    ]
+    model = PPO(
+        env=train_env, seed=args.seed, device="cpu", verbose=1,
+        tensorboard_log=str(log_dir), **ppo_config,
+    )
+    model.learn(total_timesteps=args.num_timesteps, callback=callbacks)
+    model.save(log_dir / "final_model")
     train_env.close()
 
     # evaluate each checkpoint using eval_env (analytical env) and save the results
+    evaluate_policy(eval_env, PPO, log_dir, num_envs=args.num_envs)
     eval_env.close()
 
 
