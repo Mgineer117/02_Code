@@ -50,7 +50,7 @@ class ActorNetwork(nn.Module):
         return uref + self.alpha * residual_mean
 
 
-class CriticNetwork(nn.Module):
+class CriticGruNetwork(nn.Module):
     def __init__(self, state_dim, reference_shape):
         super().__init__()
         self.state_dim = state_dim
@@ -79,8 +79,29 @@ class CriticNetwork(nn.Module):
         return self.value(torch.cat((state, summary), dim=-1))
 
 
+class CriticMlpNetwork(nn.Module):
+    def __init__(self, state_dim, reference_shape):
+        super().__init__()
+        self.state_dim = state_dim
+        self.episode_steps, x_dim = reference_shape
+        embedding_dim = 3 * x_dim
+        self.xref_encoder = nn.Sequential(*create_mlp(
+            self.episode_steps * x_dim + 1, embedding_dim, [256, 256, 256, 256], nn.Tanh,
+        ))
+        self.value = nn.Sequential(*create_mlp(state_dim + embedding_dim, 1, [128, 128], nn.Tanh))
+
+    def forward(self, features):
+        state = features[:, :self.state_dim]
+        xrefs = features[:, self.state_dim:-1]
+        length = features[:, -1:] / self.episode_steps
+        summary = self.xref_encoder(torch.cat((xrefs, length), dim=-1)) * (length > 0)
+        return self.value(torch.cat((state, summary), dim=-1))
+
+
 class ContractionActorCritic(MultiInputActorCriticPolicy):
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, critic="mlp", **kwargs):
+        critics = {"gru": CriticGruNetwork, "mlp": CriticMlpNetwork}
+        self.critic_class = critics[critic]
         kwargs["share_features_extractor"] = False
         super().__init__(*args, **kwargs)
 
@@ -104,7 +125,7 @@ class ContractionActorCritic(MultiInputActorCriticPolicy):
 
         # self.log_std for stochasticity is implemented within sb3
         self.action_net = ActorNetwork(actor_space, self.action_space)
-        self.value_net = CriticNetwork(self.action_net.state_dim, critic_space["future_xrefs"].shape)
+        self.value_net = self.critic_class(self.action_net.state_dim, critic_space["future_xrefs"].shape)
         if self.ortho_init:
             self.action_net.apply(partial(self.init_weights, gain=0.01))
             self.value_net.apply(partial(self.init_weights, gain=1))
