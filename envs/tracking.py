@@ -51,9 +51,14 @@ class TrackingEnv(gym.Env):
             "uref": gym.spaces.Box(u_low, u_high),
             **({"xi": self.xi_space} if xi_dim else {}),
         })
-
         # Define episode length
         self.episode_steps = round(self.duration / self.dt)
+        self.obs_space["future_xrefs"] = gym.spaces.Box(
+            -np.inf, np.inf, shape=(self.episode_steps, self.x_dim), dtype=np.float32,
+        )
+        self.obs_space["future_xref_length"] = gym.spaces.Box(
+            0, self.episode_steps, shape=(1,), dtype=np.float32,
+        )
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
@@ -66,8 +71,7 @@ class TrackingEnv(gym.Env):
         self._tracking_error = self._squared_tracking_error()
         self._init_tracking_error = self._squared_tracking_error()
         self._normalized_tracking_error = self._tracking_error / (self._init_tracking_error + 1e-8)
-        info = self._info()
-        return self._observe(), {**info, "uref": info["remaining_urefs"]}
+        return self._observe(), self._info()
     
     def step(self, u):
         u = np.nan_to_num(u, nan=0.0, posinf=0.0, neginf=0.0)
@@ -218,6 +222,12 @@ class TrackingEnv(gym.Env):
             if self._harmonic_uref.any():
                 xi = np.concatenate((xi, [self._step * self.dt]))
             observation["xi"] = xi.astype(np.float32)
+
+        start = self._step + 1
+        xrefs = self.xref[start:]
+        observation["future_xrefs"] = np.pad(xrefs, ((0, self._step), (0, 0)))
+        observation["future_xrefs"][:len(xrefs), pos] = self.raw_xref[start:, pos] - self.raw_x[pos]
+        observation["future_xref_length"] = np.array([len(xrefs)], dtype=np.float32)
         return observation
 
     def _squared_tracking_error(self):
@@ -227,20 +237,9 @@ class TrackingEnv(gym.Env):
         return float(np.square(error).sum())
 
     def _info(self):
-        pos = list(self.pos_indices)
-        rel_raw_xrefs = self.raw_xref[self._step:].copy()
-        rel_xrefs = self.xref[self._step:].copy()
-        rel_raw_xrefs[:, pos] -= self.raw_x[pos]
-        rel_xrefs[:, pos] = rel_raw_xrefs[:, pos]
-
         return {
             "tracking_error": self._tracking_error,
             "normalized_tracking_error": self._normalized_tracking_error,
-            "remaining_xrefs": self.xref[self._step:].copy(),
-            "remaining_raw_xrefs": self.raw_xref[self._step:].copy(),
-            "remaining_rel_xrefs": rel_xrefs,
-            "remaining_rel_raw_xrefs": rel_raw_xrefs,
-            "remaining_urefs": self.uref[self._step:].copy(),
         }
 
     

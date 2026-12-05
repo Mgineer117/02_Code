@@ -19,11 +19,9 @@ def collect_reference_trajectories(eval_env, num_samples: int) -> dict[str, np.n
     remaining = num_samples
     while remaining:
         eval_env.reset()
-        infos = eval_env.reset_infos
-
-        for info in infos:
-            raw_xref = info["remaining_raw_xrefs"]
-            xref, uref = info["remaining_xrefs"], info["remaining_urefs"]
+        for raw_xref, xref, uref in zip(
+            eval_env.get_attr("raw_xref"), eval_env.get_attr("xref"), eval_env.get_attr("uref"),
+        ):
 
             # for the first and last few samples, we use forward backward fourth-order differences
             angles = list(angle_indice) 
