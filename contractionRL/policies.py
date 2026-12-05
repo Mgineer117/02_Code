@@ -83,8 +83,9 @@ class CriticMlpNetwork(nn.Module):
     def __init__(self, state_dim, reference_shape):
         super().__init__()
         self.state_dim = state_dim
+        embedding_dim = state_dim
         self.episode_steps, x_dim = reference_shape
-        embedding_dim = 3 * x_dim
+
         self.xref_encoder = nn.Sequential(*create_mlp(
             self.episode_steps * x_dim + 1, embedding_dim, [256, 256, 256, 256], nn.Tanh,
         ))
