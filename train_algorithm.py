@@ -59,7 +59,7 @@ def main():
     
     date_time = datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d_%H-%M-%S_%f")
     log_dir = Path(__file__).resolve().parent / "logs" / args.task / "ppo" / str(args.seed) / date_time
-    freq = max(args.num_timesteps // (100 * train_env.num_envs), 1)
+    freq = max(args.num_timesteps // (10 * train_env.num_envs), 1)
     callbacks = [
         CheckpointCallback(save_freq=freq, save_path=str(log_dir / "checkpoints"), name_prefix="ppo"),
         EvalCallback(eval_env, eval_freq=freq, log_path=str(log_dir), best_model_save_path=str(log_dir)),

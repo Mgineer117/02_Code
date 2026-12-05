@@ -38,18 +38,19 @@ class TrackingEnv(gym.Env):
         if xi_dim:
             self.xi_space = gym.spaces.Box(-np.inf, np.inf, shape=(xi_dim,), dtype=np.float32)
 
-        self.observation_space = self.obs_space = gym.spaces.Dict({
-            "rel_pos": gym.spaces.Box(-np.inf, np.inf, shape=(len(self.pos_indices),), dtype=np.float32),
-            "x": self.x_space,
-            "xref": self.xref_space,
-            **({"xi": self.xi_space} if xi_dim else {}),
-        })
-
         # Define u space
         u_low, u_high = np.asarray(self.u_bounds, dtype=np.float32)
         self.u_dim = u_high.size
         self.u_space = gym.spaces.Box(u_low, u_high)
         self.action_space = self.u_space
+
+        self.observation_space = self.obs_space = gym.spaces.Dict({
+            "rel_pos": gym.spaces.Box(-np.inf, np.inf, shape=(len(self.pos_indices),), dtype=np.float32),
+            "x_remainder": self.x_space,
+            "xref_remainder": self.xref_space,
+            "uref": gym.spaces.Box(u_low, u_high),
+            **({"xi": self.xi_space} if xi_dim else {}),
+        })
 
         # Define episode length
         self.episode_steps = round(self.duration / self.dt)
@@ -203,11 +204,14 @@ class TrackingEnv(gym.Env):
         self.x = self._embed(self.raw_x).astype(np.float32)
         pos = list(self.pos_indices)
         rel_pos = self.raw_x[pos] - self.raw_xref[self._step, pos]
+        # The terminal state has no outgoing reference control.
+        uref_step = min(self._step, len(self.uref) - 1)
 
         observation = {
             "rel_pos": rel_pos.astype(np.float32),
-            "x": self.x[self._non_pos_indices],
-            "xref": self.xref[self._step, self._non_pos_indices],
+            "x_remainder": self.x[self._non_pos_indices],
+            "xref_remainder": self.xref[self._step, self._non_pos_indices],
+            "uref": self.uref[uref_step].astype(np.float32),
         }
         if self.xi.size:
             xi = self.xi
