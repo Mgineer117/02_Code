@@ -24,7 +24,7 @@ def config_check(parser, args):
 
 def call_train_env(eval_env, args):
     # call dynamics model for each seed (will be pretrained ok?)
-    dynamics_model_path = Path(__file__).resolve().parents[2] / "envs" / "assets" / args.task / f"{args.seed}.pth"
+    dynamics_model_path = Path(__file__).resolve().parent / "envs" / "assets" / args.task / f"{args.seed}.pth"
     weights = torch.load(dynamics_model_path, map_location="cpu", weights_only=True)
     dynamics_model = DynamicsModelEnsemble(
         x_dim=eval_env.get_attr("raw_x_dim")[0],
