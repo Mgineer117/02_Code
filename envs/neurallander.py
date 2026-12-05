@@ -47,7 +47,7 @@ class NeuralLanderEnv(TrackingEnv):
     angle_indices = ()
     gust_bounds = ((0.0, 0.0, 0.0, -0.2, -0.2, -0.2), (0.0, 0.0, 0.0, 0.2, 0.2, 0.2))
 
-    dt, duration = 0.03, 12.0
+    dt, duration = 0.03, 15.0
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)

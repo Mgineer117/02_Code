@@ -27,7 +27,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--task", choices=ENVS, default="car")
     parser.add_argument("--num_envs", type=int, default=64, help="We always assume vectorized environments, so this must be at least 2.")
-    parser.add_argument("--num_timesteps", type=int, default=100_000, help="Total transitions across environments")
+    parser.add_argument("--num_timesteps", type=int, default=1_000_000, help="Total transitions across environments")
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
 
@@ -59,7 +59,7 @@ def main():
     
     date_time = datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d_%H-%M-%S_%f")
     log_dir = Path(__file__).resolve().parent / "logs" / args.task / "ppo" / str(args.seed) / date_time
-    freq = args.num_timesteps / 100 # max(min(10_000, args.num_timesteps) // train_env.num_envs, 1)
+    freq = max(args.num_timesteps // (100 * train_env.num_envs), 1)
     callbacks = [
         CheckpointCallback(save_freq=freq, save_path=str(log_dir / "checkpoints"), name_prefix="ppo"),
         EvalCallback(eval_env, eval_freq=freq, log_path=str(log_dir), best_model_save_path=str(log_dir)),

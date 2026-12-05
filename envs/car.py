@@ -21,7 +21,7 @@ class CarEnv(TrackingEnv):
     angle_indices = (2,)
     gust_bounds = ((0.0, 0.0, 0.0, -0.05), (0.0, 0.0, 0.0, 0.05))
 
-    dt, duration = 0.03, 6.0
+    dt, duration = 0.03, 9.0
 
     def true_dynamics(self, raw_x, u):
         # x_dot = f(x) + B(x)U
