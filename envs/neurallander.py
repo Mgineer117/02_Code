@@ -40,8 +40,8 @@ class NeuralLanderEnv(TrackingEnv):
 
     dt, duration = 0.03, 6.0
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
         weights = torch.load(WEIGHTS_PATH, map_location="cpu", weights_only=True)
         self.layers = tuple((weights[f"fc{i}.weight"].numpy(), weights[f"fc{i}.bias"].numpy()) for i in range(1, 5))
 

@@ -11,10 +11,11 @@ class TrackingEnv(gym.Env):
     reference_harmonics = 5
     reference_excitation = 1.0
     include_reference_trim = False
-    terminate_on_failure = True
     failure_penalty = 0.0
 
-    def __init__(self):
+    def __init__(self, terminate_on_failure=True):
+        self.terminate_on_failure = terminate_on_failure
+
         # Define x space
         self.raw_x_dim = len(self.x_bounds[0])
 
@@ -75,7 +76,7 @@ class TrackingEnv(gym.Env):
         derivative = self.learned_dynamics(self.raw_x, u) + self._gust
         next_raw_x = self.integrate(self.raw_x, derivative)
         finite = np.isfinite(derivative).all() and np.isfinite(next_raw_x).all()
-        terminated = bool(not finite or self.failed(next_raw_x))
+        terminated = bool(not finite or (self.terminate_on_failure and self.failed(next_raw_x)))
         if finite:
             self.raw_x = self.project(next_raw_x)
         self._step += 1

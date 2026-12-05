@@ -54,11 +54,12 @@ def main():
     dynamics_model.load_state_dict(weights)
     dynamics_model.eval()
 
+    # set up traing env and policy and start policy optimization
     train_env = make_vec_env(LEARNED_ENVS[args.task], n_envs=args.num_envs, seed=args.seed, env_kwargs={"model": dynamics_model, "terminate_on_failure": True})
     
     date_time = datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d_%H-%M-%S_%f")
     log_dir = Path(__file__).resolve().parent / "logs" / args.task / "ppo" / str(args.seed) / date_time
-    freq = max(min(10_000, args.num_timesteps) // train_env.num_envs, 1)
+    freq = args.num_timesteps / 100 # max(min(10_000, args.num_timesteps) // train_env.num_envs, 1)
     callbacks = [
         CheckpointCallback(save_freq=freq, save_path=str(log_dir / "checkpoints"), name_prefix="ppo"),
         EvalCallback(eval_env, eval_freq=freq, log_path=str(log_dir), best_model_save_path=str(log_dir)),
