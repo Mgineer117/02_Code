@@ -22,6 +22,20 @@ def config_check(parser, args):
     if args.num_envs < 2:
         parser.error("--num_envs must be at least 2")
 
+def call_train_env(eval_env, args):
+    # call dynamics model for each seed (will be pretrained ok?)
+    dynamics_model_path = Path(__file__).resolve().parents[2] / "envs" / "assets" / args.task / f"{args.seed}.pth"
+    weights = torch.load(dynamics_model_path, map_location="cpu", weights_only=True)
+    dynamics_model = DynamicsModelEnsemble(
+        x_dim=eval_env.get_attr("raw_x_dim")[0],
+        x_embed_dim=weights["models.0.f_fc1.weight"].shape[1],
+        u_dim=eval_env.get_attr("u_dim")[0],
+    )
+    dynamics_model.load_state_dict(weights)
+    dynamics_model.eval()
+
+    train_env = make_vec_env(LEARNED_ENVS[args.task], n_envs=args.num_envs, seed=args.seed, env_kwargs={"model": dynamics_model, "terminate_on_failure": True})
+    return train_env
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -40,23 +54,11 @@ def main():
     except (OSError, json.JSONDecodeError) as error:
         parser.error(f"Could not load PPO config at {config_path} ({error})")
 
-    # define baseline environment (analytical dynamics) and learned environment (learned dynamics)
+    # define eval and train environments
     eval_env = make_vec_env(ENVS[args.task], n_envs=args.num_envs, seed=args.seed, env_kwargs={"terminate_on_failure": False})
+    train_env = call_train_env(eval_env, args)
 
-    # Call dynamics model for each seed (will be pretrained ok?)
-    checkpoint_path = Path(__file__).resolve().parent / "envs" / "assets" / args.task / f"{args.seed}.pth"
-    weights = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
-    dynamics_model = DynamicsModelEnsemble(
-        x_dim=eval_env.get_attr("raw_x_dim")[0],
-        x_embed_dim=weights["models.0.f_fc1.weight"].shape[1],
-        u_dim=eval_env.get_attr("u_dim")[0],
-    )
-    dynamics_model.load_state_dict(weights)
-    dynamics_model.eval()
-
-    # set up traing env and policy and start policy optimization
-    train_env = make_vec_env(LEARNED_ENVS[args.task], n_envs=args.num_envs, seed=args.seed, env_kwargs={"model": dynamics_model, "terminate_on_failure": True})
-    
+    # set up policy and start policy optimization
     date_time = datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d_%H-%M-%S_%f")
     log_dir = Path(__file__).resolve().parent / "logs" / args.task / "ppo" / str(args.seed) / date_time
     freq = max(args.num_timesteps // (10 * train_env.num_envs), 1)

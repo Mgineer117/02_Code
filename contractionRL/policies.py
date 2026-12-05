@@ -2,7 +2,6 @@ from functools import partial
 
 import torch
 from gymnasium.spaces import Dict, flatdim
-from stable_baselines3.common.distributions import DiagGaussianDistribution
 from stable_baselines3.common.policies import MultiInputActorCriticPolicy
 from stable_baselines3.common.torch_layers import CombinedExtractor, create_mlp
 from torch import nn
@@ -14,7 +13,7 @@ class ActorNetwork(nn.Module):
         """Residual Gaussian policy.
 
         error = concat(rel_pos, x_remainder - xref_remainder)
-        The MLP predicts theta1 (m x n) and theta2 (n x n) from the observation,
+        The MLP predicts theta1 (m x n) and theta2 (n x n) from the state features,
         where n is the error size and m is the number of controls.
 
         residual_mean = theta1 @ tanh(theta2 @ error)
@@ -26,33 +25,29 @@ class ActorNetwork(nn.Module):
         where noise is standard Gaussian and * is elementwise.
         """
         super().__init__()
-        self.slices = {}
-        input_dim = 0
-        for key, space in observation_space.spaces.items():
-            size = flatdim(space)
-            self.slices[key] = slice(input_dim, input_dim + size)
-            input_dim += size
-
+        self.keys = tuple(observation_space.spaces)
+        self.sizes = tuple(map(flatdim, observation_space.spaces.values()))
         self.error_dim = flatdim(observation_space["rel_pos"]) + flatdim(observation_space["x_remainder"])
         self.action_dim = flatdim(action_space)
+        self.state_dim = sum(self.sizes) - self.action_dim
 
         alpha = 0.25 * (action_space.high - action_space.low)
-        alpha = torch.as_tensor(alpha, dtype=torch.float32).expand(self.action_dim).clone()
-        self.register_buffer("alpha", alpha)
+        self.register_buffer("alpha", torch.as_tensor(alpha, dtype=torch.float32).flatten())
 
         output_dim = (self.action_dim + self.error_dim) * self.error_dim
-        self.matrices = nn.Sequential(*create_mlp(input_dim, output_dim, [128, 128], nn.Tanh))
+        self.matrices = nn.Sequential(*create_mlp(self.state_dim, output_dim, [128, 128], nn.Tanh))
 
     def forward(self, features):
-        x = features[..., self.slices["x_remainder"]]
-        xref = features[..., self.slices["xref_remainder"]]
-        error = torch.cat((features[..., self.slices["rel_pos"]], x - xref), dim=-1)
-        
+        fields = dict(zip(self.keys, features.split(self.sizes, dim=-1)))
+        uref = fields.pop("uref")
+        error = torch.cat((fields["rel_pos"], fields["x_remainder"] - fields["xref_remainder"]), dim=-1)
+        state = torch.cat(tuple(fields.values()), dim=-1)
+
         n, m = self.error_dim, self.action_dim
-        theta1, theta2 = self.matrices(features).split((m * n, n * n), dim=-1)
+        theta1, theta2 = self.matrices(state).split((m * n, n * n), dim=-1)
         hidden = torch.tanh(theta2.unflatten(-1, (n, n)) @ error.unsqueeze(-1))
         residual_mean = (theta1.unflatten(-1, (m, n)) @ hidden).squeeze(-1)
-        return features[..., self.slices["uref"]] + self.alpha * residual_mean
+        return uref + self.alpha * residual_mean
 
 
 class CriticNetwork(nn.Module):
@@ -100,14 +95,16 @@ class OurPolicy(MultiInputActorCriticPolicy):
         if [key for key, _ in obs_items[-2:]] != ["future_xrefs", "future_xref_length"]:
             raise ValueError("OurPolicy requires future_xrefs and future_xref_length as the last observation fields")
         actor_space = Dict(obs_items[:-2])
+        critic_space = Dict([(key, space) for key, space in obs_items if key != "uref"])
         self.features_extractor = self.pi_features_extractor = CombinedExtractor(actor_space)
+        self.vf_features_extractor = CombinedExtractor(critic_space)
         self.features_dim = self.pi_features_extractor.features_dim
         self.net_arch = []
         super()._build(lr_schedule)
 
         # self.log_std for stochasticity is implemented within sb3
         self.action_net = ActorNetwork(actor_space, self.action_space)
-        self.value_net = CriticNetwork(self.features_dim, self.observation_space["future_xrefs"].shape)
+        self.value_net = CriticNetwork(self.action_net.state_dim, critic_space["future_xrefs"].shape)
         if self.ortho_init:
             self.action_net.apply(partial(self.init_weights, gain=0.01))
             self.value_net.apply(partial(self.init_weights, gain=1))
