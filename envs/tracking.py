@@ -88,6 +88,12 @@ class TrackingEnv(gym.Env):
         self._normalized_tracking_error = self._tracking_error / (self._init_tracking_error + 1e-8)
         return self._observe(), reward, terminated, self._step == self.episode_steps, self._info()
 
+    def initial_raw_pair(self):
+        # Sample a reference trajectory and an initial agent state
+        xref_0 = self.np_random.uniform(*self.xref_bounds)
+        error = self.np_random.uniform(*self.error_bounds)
+        return xref_0, xref_0 + error
+
     def _draw_episode(self):
         def _rollout_reference(self, raw_xref_0, weights):
             uref_low, uref_high = np.asarray(self.uref_bounds, dtype=np.float32)
@@ -108,8 +114,8 @@ class TrackingEnv(gym.Env):
             return raw_xref, uref, trim
 
         def _validate_reference(xref):
-            xref_low, xref_high = self.xref_bounds
-            inside = ((xref >= xref_low) & (xref <= xref_high)).all()
+            x_low, x_high = self.x_bounds
+            inside = ((xref >= x_low) & (xref <= x_high)).all()
             if not inside or np.any(self.failed(xref)):
                 return False
             return True

@@ -11,12 +11,16 @@ MAX_TILT = np.pi / 3.0
 class QuadrotorEnv(TrackingEnv):
     # x: [px, py, pz, vx, vy, vz, thrust, roll, pitch, yaw]
     x_bounds = (
-        (-30.0, -30.0, 0.15, -1.5, -1.5, -1.5, 0.5 * GRAVITY, -MAX_TILT, -MAX_TILT, -MAX_TILT),
+        (-30.0, -30.0, 0.0, -1.5, -1.5, -1.5, 0.5 * GRAVITY, -MAX_TILT, -MAX_TILT, -MAX_TILT),
         (30.0, 30.0, 30.0, 1.5, 1.5, 1.5, 2.0 * GRAVITY, MAX_TILT, MAX_TILT, MAX_TILT),
     )
     xref_bounds = (
-        (-15.0, -15.0, 7.6125, -0.75, -0.75, -0.75, 0.875 * GRAVITY, -MAX_TILT / 2, -MAX_TILT / 2, -MAX_TILT / 2),
-        (15.0, 15.0, 22.5375, 0.75, 0.75, 0.75, 1.625 * GRAVITY, MAX_TILT / 2, MAX_TILT / 2, MAX_TILT / 2),
+        (-10.0, -10.0, 10.0, -0.75, -0.75, -0.5, 0.875 * GRAVITY, -MAX_TILT / 3, -MAX_TILT / 3, -MAX_TILT / 3),
+        (10.0, 10.0, 20.0, 0.75, 0.75, 0.5, 1.325 * GRAVITY, MAX_TILT / 3, MAX_TILT / 3, MAX_TILT / 3),
+    )
+    error_bounds = (
+        (-5.0, -5.0, -5.0, -0.5, -0.5, -0.5, -0.3 * GRAVITY, -MAX_TILT / 3, -MAX_TILT / 3, -MAX_TILT / 3),
+        (5.0, 5.0, 5.0, 0.5, 0.5, 0.5, 0.3 * GRAVITY, MAX_TILT / 3, MAX_TILT / 3, MAX_TILT / 3),
     )
     reference_excitation = 0.005
 
@@ -32,15 +36,6 @@ class QuadrotorEnv(TrackingEnv):
 
     dt, duration = 0.025, 10.0
     failure_penalty = 10.0
-
-    def initial_raw_pair(self):
-        # Sample a reference trajectory and an initial agent state
-        xref_0 = self.np_random.uniform(
-            [-5.0, -5.0, 9.0, -0.2, -0.2, -0.2, GRAVITY, 0.0, 0.0, 0.0],
-            [5.0, 5.0, 12.0, 0.2, 0.2, 0.2, GRAVITY, 0.0, 0.0, 0.0],
-        )
-        limit = np.array([0.15, 0.15, 0.3, 0.15, 0.2, 0.3, 0.3, 0.15, 0.15, 0.5])
-        return xref_0, xref_0 + self.np_random.uniform(-limit, limit)
 
     def true_dynamics(self, raw_x, u):
         # x_dot = f(x) + B(x)U

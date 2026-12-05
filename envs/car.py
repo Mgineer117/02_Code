@@ -8,7 +8,8 @@ from .tracking import TrackingEnv
 class CarEnv(TrackingEnv):
     # x: [px, py, yaw, speed]
     x_bounds = ((-45.0, -45.0, -np.pi, 1.0), (45.0, 45.0, np.pi, 2.0))
-    xref_bounds = ((-45.0, -45.0, -np.pi, 1.0), (45.0, 45.0, np.pi, 2.0))
+    xref_bounds = ((-15.0, -15.0, -(1/3)*np.pi, 4/3), (15.0, 15.0, (1/3)*np.pi, 5/3))
+    error_bounds = ((-5.0, -5.0, -(1/3)*np.pi, -1/3), (5.0, 5.0, (1/3)*np.pi, 1/3))
     reference_excitation = (1.0, 0.07)
 
     # u: [yaw_rate, acceleration]
@@ -19,12 +20,6 @@ class CarEnv(TrackingEnv):
     gust_bounds = ((0.0, 0.0, 0.0, -0.05), (0.0, 0.0, 0.0, 0.05))
 
     dt, duration = 0.03, 15.0
-
-    def initial_raw_pair(self):
-        # Sample a reference trajectory and an initial agent state
-        xref_0 = self.np_random.uniform([-20.0, -20.0, -1.0, 1.5], [20.0, 20.0, 1.0, 1.5])
-        error = self.np_random.uniform([-1.0, -1.0, -1.0, -0.5], [1.0, 1.0, 1.0, 0.5])
-        return xref_0, xref_0 + error
 
     def true_dynamics(self, raw_x, u):
         # x_dot = f(x) + B(x)U

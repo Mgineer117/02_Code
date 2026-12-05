@@ -21,7 +21,8 @@ WEIGHTS_PATH = Path(__file__).parent / "assets" / "neurallander" / "Fa_net_12_3_
 class NeuralLanderEnv(TrackingEnv):
     # x: [px, py, height_agl, vx, vy, vz]
     x_bounds = ((-6.0, -6.0, 0.0, -1.0, -1.0, -1.0), (6.0, 6.0, 1.4, 1.0, 1.0, 1.0))
-    xref_bounds = ((-3.0, -3.0, 0.35, -0.5, -0.5, -0.5), (3.0, 3.0, 1.05, 0.5, 0.5, 0.5))
+    xref_bounds = ((-2.0, -2.0, 0.45, -0.3, -0.3, -0.3), (2.0, 2.0, 0.85, 0.3, 0.3, 0.3))
+    error_bounds = ((-1.0, -1.0, -0.25, -0.25, -0.25, -0.15), (1.0, 1.0, 0.25, 0.25, 0.25, 0.15))
     reference_excitation = 0.25
     include_reference_trim = True
 
@@ -44,12 +45,6 @@ class NeuralLanderEnv(TrackingEnv):
         super().__init__(**kwargs)
         weights = torch.load(WEIGHTS_PATH, map_location="cpu", weights_only=True)
         self.layers = tuple((weights[f"fc{i}.weight"].numpy(), weights[f"fc{i}.bias"].numpy()) for i in range(1, 5))
-
-    def initial_raw_pair(self):
-        # Sample a reference trajectory and an initial agent state
-        xref_0 = self.np_random.uniform([-2.0, -2.0, 0.5, 0.25, 0.0, 0.0], [2.0, 2.0, 1.0, 0.25, 0.0, 0.0])
-        limit = np.array([1.0, 1.0, 0.35, 0.35, 0.35, 0.15])
-        return xref_0, xref_0 + self.np_random.uniform(-limit, limit)
 
     def aerodynamic_force(self, x):
         # Network inputs are height, velocity, level attitude, and four rotor speeds.

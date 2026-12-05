@@ -8,26 +8,22 @@ from .tracking import TrackingEnv
 class SegwayEnv(TrackingEnv):
     # x: [px, pitch, speed, pitch_rate]
     x_bounds = ((-5.0, -0.90, -1.0, -np.pi), (5.0, 0.90, 1.0, np.pi))
-    xref_bounds = ((-2.5, -0.45, -0.5, -np.pi / 2), (2.5, 0.45, 0.5, np.pi / 2))
+    xref_bounds = ((-2.0, -0.3, -1/3, -np.pi / 3), (2.0, 0.3, 1/3, np.pi / 3))
+    error_bounds = ((-1.0, -0.2, -1/3, -np.pi / 3), (1.0, 0.2, 1/3, np.pi / 3))
     reference_excitation = 0.25
-    # Discrete LQR about upright with Q = diag(30, 35, 4, 2) and R = 0.2.
-    reference_gain = np.array([-10.47587042, -32.93856432, -25.46074223, -11.55510076])
 
     # u: [motor_voltage]
     u_bounds = ((-15.0,), (15.0,))
-    uref_bounds = ((0.0,), (0.0,))
+    uref_bounds = ((-5.0,), (5.0,))
+    # Discrete LQR about upright with Q = diag(30, 35, 4, 2) and R = 0.2.
+    # We add this as harmonic uref does not produce stabilizing; this adds harmonic + lqr_stabilizing.
+    reference_gain = np.array([-10.47587042, -32.93856432, -25.46074223, -11.55510076])
 
     angle_indices = (1,)
     gust_bounds = ((0.0, 0.0, -0.1, -0.1), (0.0, 0.0, 0.1, 0.1))
 
     dt, duration = 0.03, 15.0
     failure_penalty = 10.0
-
-    def initial_raw_pair(self):
-        # Sample a reference trajectory and an initial agent state
-        x_0 = self.np_random.uniform([-2.0, 0.65, 0.0, -1.50], [2.0, 0.78, 0.05, -0.60])
-        x_0[1:] *= self.np_random.choice([-1.0, 1.0])
-        return np.zeros(4), x_0
 
     def reference_control(self, x, excitation):
         return excitation - (x @ self.reference_gain)[..., None]
