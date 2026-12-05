@@ -27,6 +27,8 @@ class QuadrotorEnv(TrackingEnv):
     # u: [thrust_rate, roll_rate, pitch_rate, yaw_rate]
     u_bounds = ((-20.0, -1.5, -1.5, -1.0), (20.0, 1.5, 1.5, 1.0))
     uref_bounds = ((-10.0, -0.75, -0.75, -0.5), (10.0, 0.75, 0.75, 0.5))
+    # Discrete LQR for the roll and pitch integrators, with Q = 8 I and R = 0.5 I.
+    reference_gain = 3.80499688
 
     angle_indices = (7, 8, 9)
     gust_bounds = (
@@ -34,8 +36,13 @@ class QuadrotorEnv(TrackingEnv):
         (0.0, 0.0, 0.0, 0.2, 0.2, 0.2, 0.0, 0.0, 0.0, 0.0),
     )
 
-    dt, duration = 0.025, 10.0
+    dt, duration = 0.03, 12.0
     failure_penalty = 10.0
+
+    def reference_control(self, x, excitation):
+        uref = excitation.copy()
+        uref[..., 1:3] -= self.reference_gain * x[..., 7:9]
+        return uref
 
     def true_dynamics(self, raw_x, u):
         # x_dot = f(x) + B(x)U

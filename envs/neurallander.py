@@ -35,11 +35,17 @@ class NeuralLanderEnv(TrackingEnv):
         (-HORIZONTAL_LIMIT / 2, -HORIZONTAL_LIMIT / 2, (VERTICAL_MIN - GRAVITY) / 2),
         (HORIZONTAL_LIMIT / 2, HORIZONTAL_LIMIT / 2, (VERTICAL_MAX - GRAVITY) / 2),
     )
+    # Velocity LQR linearized at 0.65 m and zero velocity, with Q = diag(1, 1, 2), R = 4 I.
+    reference_gain = np.array([
+        [0.31222635, 0.01736897, -0.00217288],
+        [0.01690059, 0.38404462, 0.02589144],
+        [-0.00362598, 0.02661861, 0.71512248],
+    ])
 
     angle_indices = ()
     gust_bounds = ((0.0, 0.0, 0.0, -0.2, -0.2, -0.2), (0.0, 0.0, 0.0, 0.2, 0.2, 0.2))
 
-    dt, duration = 0.03, 6.0
+    dt, duration = 0.03, 12.0
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -61,6 +67,9 @@ class NeuralLanderEnv(TrackingEnv):
 
     def reference_trim(self, xref_0):
         return -self.aerodynamic_force(xref_0) / MASS
+
+    def reference_control(self, x, excitation):
+        return excitation - x[..., 3:] @ self.reference_gain.T
 
     def true_dynamics(self, raw_x, u):
         # x_dot = f(x) + B(x)U

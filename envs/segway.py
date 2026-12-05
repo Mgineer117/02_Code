@@ -22,7 +22,7 @@ class SegwayEnv(TrackingEnv):
     angle_indices = (1,)
     gust_bounds = ((0.0, 0.0, -0.1, -0.1), (0.0, 0.0, 0.1, 0.1))
 
-    dt, duration = 0.03, 15.0
+    dt, duration = 0.03, 6.0
     failure_penalty = 10.0
 
     def reference_control(self, x, excitation):
