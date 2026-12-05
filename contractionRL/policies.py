@@ -61,7 +61,7 @@ class CriticNetwork(nn.Module):
         self.state_dim = state_dim
         self.reference_shape = reference_shape
         x_dim = reference_shape[-1]
-        self.gru = nn.GRU(x_dim, 3 * x_dim, batch_first=True)
+        self.gru = nn.GRU(x_dim, 3 * x_dim, num_layers=3, batch_first=True)
         self.value = nn.Sequential(*create_mlp(state_dim + 3 * x_dim, 1, [128, 128], nn.Tanh))
 
     def forward(self, features):
@@ -71,8 +71,13 @@ class CriticNetwork(nn.Module):
         valid = lengths > 0
         summary = xrefs.new_zeros((len(xrefs), self.gru.hidden_size))
         if valid.any():
+            lengths = lengths[valid]
+            steps = torch.arange(xrefs.shape[1], device=xrefs.device)
+            # Reverse only the valid prefix so the nearest reference reaches the GRU last.
+            reverse_indices = (lengths[:, None] - 1 - steps).clamp_min(0)
+            xrefs = xrefs[valid].gather(1, reverse_indices.unsqueeze(-1).expand(-1, -1, xrefs.shape[-1]))
             packed_xrefs = pack_padded_sequence(
-                xrefs[valid], lengths[valid].cpu(), batch_first=True, enforce_sorted=False,
+                xrefs, lengths.cpu(), batch_first=True, enforce_sorted=False,
             )
             _, hidden = self.gru(packed_xrefs)
             summary[valid] = hidden[-1]
