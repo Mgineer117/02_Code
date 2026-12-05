@@ -1,7 +1,6 @@
 """Quadrotor dynamics in state order [position, velocity, thrust, roll, pitch, yaw]."""
 
 import numpy as np
-import torch
 
 from .tracking import TrackingEnv
 
@@ -68,9 +67,7 @@ class LearnedQuadrotorEnv(QuadrotorEnv):
         self.model = model
 
     def get_f_and_B(self, x, u):
-        with torch.no_grad():
-            f, B = self.model(x, u)
-        return np.asarray(f), np.asarray(B)
+        return self._learned_f_and_B(x, u)
 
     def learned_dynamics(self, x, u):
         # x_dot = f(x) + B(x)U

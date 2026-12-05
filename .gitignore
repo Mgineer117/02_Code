@@ -1,1 +1,4 @@
 *.pyc
+*.npz
+*.zip
+events.out.tfevents.*

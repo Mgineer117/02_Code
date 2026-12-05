@@ -91,9 +91,7 @@ class LearnedNeuralLanderEnv(NeuralLanderEnv):
         self.model = model
 
     def get_f_and_B(self, x, u):
-        with torch.no_grad():
-            f, B = self.model(x, u)
-        return np.asarray(f), np.asarray(B)
+        return self._learned_f_and_B(x, u)
 
     
     def learned_dynamics(self, x, u):

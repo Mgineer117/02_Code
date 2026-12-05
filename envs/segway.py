@@ -1,7 +1,6 @@
 """Segway dynamics in state order [px, pitch, speed, pitch_rate]."""
 
 import numpy as np
-import torch
 
 from .tracking import TrackingEnv
 
@@ -57,9 +56,7 @@ class LearnedSegwayEnv(SegwayEnv):
         self.model = model
 
     def get_f_and_B(self, x, u):
-        with torch.no_grad():
-            f, B = self.model(x, u)
-        return np.asarray(f), np.asarray(B)
+        return self._learned_f_and_B(x, u)
 
     def learned_dynamics(self, x, u):
         # x_dot = f(x) + B(x)U

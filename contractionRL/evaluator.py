@@ -4,24 +4,28 @@ from pathlib import Path
 import numpy as np
 
 def _rollout_policy(model, eval_env):
-    obs = eval_env.reset()
-    done = np.zeros(eval_env.num_envs, dtype=bool)
+    dt, episode_steps = eval_env.get_attr("dt")[0], eval_env.get_attr("episode_steps")[0]
+    
     returns = np.zeros(eval_env.num_envs)
+    normalized_tracking_errors = np.full((eval_env.num_envs, episode_steps), np.nan)
 
-    while not done.all():
-        actions, _ = model.predict(obs, deterministic=True)
-        obs, rewards, step_dones, infos = eval_env.step(actions)
-        returns[~done] += rewards[~done]
-        done |= step_dones
-
+    obs = eval_env.reset()
+    for step in range(episode_steps):
+        actions, _ = model.predict(obs)
+        obs, rewards, _, infos = eval_env.step(actions)
+        returns += rewards
+        normalized_tracking_errors[:, step] = dt * np.asarray([info["normalized_tracking_error"] for info in infos])
+    
     return {
         "mean_reward": float(returns.mean()),
         "std_reward": float(returns.std()),
+        "mean_normalized_tracking_error": float(normalized_tracking_errors.sum(axis=1).mean()),
+        "std_normalized_tracking_error": float(normalized_tracking_errors.sum(axis=1).std()),
     }
 
 
 def evaluate_policy(eval_env, algo_class, log_dir, info_keys=()):
-    """Evaluate checkpoints for num_envs episodes each and average selected scalar info keys."""
+    """Evaluate one episode per vectorized environment for each checkpoint."""
 
     log_dir = Path(log_dir)
     best_policy_path = log_dir / "best_model.zip"
@@ -38,7 +42,7 @@ def evaluate_policy(eval_env, algo_class, log_dir, info_keys=()):
         evaluations.append({
             "checkpoint": str(checkpoint_path.relative_to(log_dir)),
             "timesteps": int(model.num_timesteps),
-            **_rollout_policy(model, eval_env, info_keys),
+            **_rollout_policy(model, eval_env),
         })
 
     *learning_curve, best_model = evaluations

@@ -1,0 +1,78 @@
+{
+  "mean_reward": -342.7345878061511,
+  "std_reward": 392.7744746176834,
+  "learning_curve": [
+    {
+      "checkpoint": "checkpoints/ppo_9984_steps.zip",
+      "timesteps": 9984,
+      "mean_reward": -429.0778446789925,
+      "std_reward": 364.26516671567026
+    },
+    {
+      "checkpoint": "checkpoints/ppo_19968_steps.zip",
+      "timesteps": 19968,
+      "mean_reward": -402.5584336131361,
+      "std_reward": 330.7976589521713
+    },
+    {
+      "checkpoint": "checkpoints/ppo_29952_steps.zip",
+      "timesteps": 29952,
+      "mean_reward": -496.89133694139184,
+      "std_reward": 501.4958613360399
+    },
+    {
+      "checkpoint": "checkpoints/ppo_39936_steps.zip",
+      "timesteps": 39936,
+      "mean_reward": -438.32932860504525,
+      "std_reward": 413.71072188374103
+    },
+    {
+      "checkpoint": "checkpoints/ppo_49920_steps.zip",
+      "timesteps": 49920,
+      "mean_reward": -453.3081853198646,
+      "std_reward": 344.14925057891156
+    },
+    {
+      "checkpoint": "checkpoints/ppo_59904_steps.zip",
+      "timesteps": 59904,
+      "mean_reward": -357.39823432622666,
+      "std_reward": 447.51511628230287
+    },
+    {
+      "checkpoint": "checkpoints/ppo_69888_steps.zip",
+      "timesteps": 69888,
+      "mean_reward": -472.4621958913235,
+      "std_reward": 394.1167989346652
+    },
+    {
+      "checkpoint": "checkpoints/ppo_79872_steps.zip",
+      "timesteps": 79872,
+      "mean_reward": -318.9522000283438,
+      "std_reward": 297.1132556635433
+    },
+    {
+      "checkpoint": "checkpoints/ppo_89856_steps.zip",
+      "timesteps": 89856,
+      "mean_reward": -348.67181216593946,
+      "std_reward": 355.2453115066367
+    },
+    {
+      "checkpoint": "checkpoints/ppo_99840_steps.zip",
+      "timesteps": 99840,
+      "mean_reward": -381.23775374698795,
+      "std_reward": 378.6630134666544
+    },
+    {
+      "checkpoint": "checkpoints/ppo_109824_steps.zip",
+      "timesteps": 109824,
+      "mean_reward": -445.20633240269774,
+      "std_reward": 462.4890790743928
+    }
+  ],
+  "best_model": {
+    "checkpoint": "best_model.zip",
+    "timesteps": 99840,
+    "mean_reward": -342.7345878061511,
+    "std_reward": 392.7744746176834
+  }
+}

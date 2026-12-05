@@ -41,14 +41,20 @@ def main():
         parser.error(f"Could not load PPO config at {config_path} ({error})")
 
     # define baseline environment (analytical dynamics) and learned environment (learned dynamics)
-    eval_env = make_vec_env(ENVS[args.task], n_envs=args.num_envs, seed=args.seed)
+    eval_env = make_vec_env(ENVS[args.task], n_envs=args.num_envs, seed=args.seed, env_kwargs={"terminate_on_failure": False})
 
     # Call dynamics model for each seed (will be pretrained ok?)
-    dynamics_model = DynamicsModelEnsemble(x_dim=eval_env.get_attr("x_dim")[0], u_dim=eval_env.get_attr("u_dim")[0])
     checkpoint_path = Path(__file__).resolve().parent / "envs" / "assets" / args.task / f"{args.seed}.pth"
-    dynamics_model.load_state_dict(torch.load(checkpoint_path))
+    weights = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+    dynamics_model = DynamicsModelEnsemble(
+        x_dim=eval_env.get_attr("raw_x_dim")[0],
+        x_embed_dim=weights["models.0.f_fc1.weight"].shape[1],
+        u_dim=eval_env.get_attr("u_dim")[0],
+    )
+    dynamics_model.load_state_dict(weights)
+    dynamics_model.eval()
 
-    train_env = make_vec_env(LEARNED_ENVS[args.task], n_envs=args.num_envs, seed=args.seed, env_kwargs={"model": dynamics_model})
+    train_env = make_vec_env(LEARNED_ENVS[args.task], n_envs=args.num_envs, seed=args.seed, env_kwargs={"model": dynamics_model, "terminate_on_failure": True})
     
     date_time = datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d_%H-%M-%S_%f")
     log_dir = Path(__file__).resolve().parent / "logs" / args.task / "ppo" / str(args.seed) / date_time
@@ -66,7 +72,7 @@ def main():
     train_env.close()
 
     # evaluate each checkpoint using eval_env (analytical env) and save the results
-    evaluate_policy(eval_env, PPO, log_dir, num_envs=args.num_envs)
+    evaluate_policy(eval_env, PPO, log_dir)
     eval_env.close()
 
 

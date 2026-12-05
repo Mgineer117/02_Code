@@ -22,11 +22,12 @@ def collect_reference_trajectories(eval_env, num_samples: int) -> dict[str, np.n
         infos = eval_env.reset_infos
 
         for info in infos:
+            raw_xref = info["remaining_raw_xrefs"]
             xref, uref = info["remaining_xrefs"], info["remaining_urefs"]
 
             # for the first and last few samples, we use forward backward fourth-order differences
             angles = list(angle_indice) 
-            x_unwrapped = xref.astype(float, copy=True)
+            x_unwrapped = raw_xref.astype(float, copy=True)
             x_unwrapped[:, angles] = np.unwrap(x_unwrapped[:, angles], axis=0) # need to unwrap angles for continuous differentiation
             denominator = 12.0 * dt
 
@@ -42,9 +43,7 @@ def collect_reference_trajectories(eval_env, num_samples: int) -> dict[str, np.n
 
             count = min(remaining, len(xref), len(uref))
 
-            # we embed x to use continuous angle representation for training.
-            x_embedded = eval_env.env_method("_embed", xref[:count], indices=0)[0]
-            samples["x"].append(x_embedded.astype(np.float32))
+            samples["x"].append(xref[:count])
             samples["u"].append(uref[:count])
             samples["x_dot"].append(x_dot[:count])
 
@@ -77,14 +76,14 @@ def train_dynamics_model(
     # prepare a test set for evaluation
     x_bounds = eval_env.get_attr("x_bounds", indices=0)[0]
     u_bounds = eval_env.get_attr("u_bounds", indices=0)[0]
-    test_x = np.random.uniform(*x_bounds, size=(num_samples, eval_env.get_attr("x_dim", indices=0)[0]))
-    test_x = eval_env.env_method("_embed", test_x, indices=0)[0]
+    test_raw_x = np.random.uniform(*x_bounds, size=(num_samples, x_dot.shape[1]))
     test_u = np.random.uniform(*u_bounds, size=(num_samples, u.shape[1]))
-    test_x_dot = eval_env.env_method("dynamics", test_x, test_u, indices=0)[0]
+    test_x_dot = eval_env.env_method("true_dynamics", test_raw_x, test_u, indices=0)[0]
+    test_x = eval_env.env_method("_embed", test_raw_x, indices=0)[0]
     test_x, test_u, test_x_dot = (torch.as_tensor(values, dtype=torch.float32) for values in (test_x, test_u, test_x_dot))
 
     # prepare a model
-    dynamics_model = DynamicsModelEnsemble(x_dim=eval_env.get_attr("x_dim")[0], x_embed_dim=eval_env.get_attr("x_embed_dim")[0], u_dim=eval_env.get_attr("u_dim")[0])
+    dynamics_model = DynamicsModelEnsemble(x_dim=x_dot.shape[1], x_embed_dim=x.shape[1], u_dim=u.shape[1])
     optimizer = torch.optim.Adam(dynamics_model.parameters(), lr=learning_rate)
     train_batches = DataLoader(TensorDataset(train_x, train_u, train_x_dot), batch_size=batch_size, shuffle=True)
     val_batches = DataLoader(TensorDataset(val_x, val_u, val_x_dot), batch_size=batch_size, shuffle=False)

@@ -2,19 +2,23 @@
 
 import gymnasium as gym
 import numpy as np
+import torch
+
+from contractionRL.dynamics.models import DynamicsModelEnsemble
 
 
 class TrackingEnv(gym.Env):
     reference_harmonics = 5
     reference_excitation = 1.0
     include_reference_trim = False
+    terminate_on_failure = True
     failure_penalty = 0.0
 
     def __init__(self):
         # Define x space
         self.raw_x_dim = len(self.x_bounds[0])
 
-        self.x_dim = self.x_dim + len(self.angle_indices)
+        self.x_dim = self.raw_x_dim + len(self.angle_indices)
         self.x_space = gym.spaces.Box(-np.inf, np.inf, shape=(self.x_dim,), dtype=np.float32)
 
         # Define xref space
@@ -42,6 +46,7 @@ class TrackingEnv(gym.Env):
         u_low, u_high = np.asarray(self.u_bounds, dtype=np.float32)
         self.u_dim = u_high.size
         self.u_space = gym.spaces.Box(u_low, u_high)
+        self.action_space = self.u_space
 
         # Define episode length
         self.episode_steps = round(self.duration / self.dt)
@@ -55,6 +60,8 @@ class TrackingEnv(gym.Env):
         self._step = 0
         self._sample_gust()
         self._tracking_error = self._squared_tracking_error()
+        self._init_tracking_error = self._squared_tracking_error()
+        self._normalized_tracking_error = self._tracking_error / (self._init_tracking_error + 1e-8)
         info = self._info()
         return self._observe(), {**info, "uref": info["remaining_urefs"]}
     
@@ -77,6 +84,7 @@ class TrackingEnv(gym.Env):
         error = self._squared_tracking_error()
         reward = self._tracking_error - error - self.failure_penalty * terminated
         self._tracking_error = error
+        self._normalized_tracking_error = self._tracking_error / (self._init_tracking_error + 1e-8)
         return self._observe(), reward, terminated, self._step == self.episode_steps, self._info()
 
     def _draw_episode(self):
@@ -118,8 +126,8 @@ class TrackingEnv(gym.Env):
                 continue
 
             # embed xref and x_0 to improve optimization
-            xref = self._embed(raw_xref)
-            x_0 = self._embed(raw_x_0)
+            xref = self._embed(raw_xref).astype(np.float32)
+            x_0 = self._embed(raw_x_0).astype(np.float32)
 
             # Since the reference trajectory is valid, find its context.
             xi = weights[:, self._harmonic_uref].ravel()
@@ -138,6 +146,17 @@ class TrackingEnv(gym.Env):
             else:
                 coordinates.append(value)
         return np.stack(coordinates, axis=-1)
+
+    def _learned_f_and_B(self, raw_x, u):
+        with torch.no_grad():
+            if isinstance(self.model, DynamicsModelEnsemble):
+                input_dim = self.model.models[0].x_embed_dim
+                model_input = self._embed(raw_x) if input_dim != self.raw_x_dim else raw_x
+                f, B = self.model.predict_members(torch.as_tensor(model_input, dtype=torch.float32))
+                f, B = f.mean(dim=0), B.mean(dim=0)
+            else:
+                f, B = self.model(raw_x, u)
+        return np.asarray(f), np.asarray(B)
 
     def integrate(self, raw_x, x_dot):
         # check given x is raw_x, not embedded x
@@ -195,6 +214,7 @@ class TrackingEnv(gym.Env):
     def _info(self):
         return {
             "tracking_error": self._tracking_error,
+            "normalized_tracking_error": self._normalized_tracking_error,
             "remaining_xrefs": self.xref[self._step:].copy(),
             "remaining_raw_xrefs": self.raw_xref[self._step:].copy(),
             "remaining_urefs": self.uref[self._step:].copy(),
