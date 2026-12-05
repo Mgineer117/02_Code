@@ -16,6 +16,8 @@ class CarEnv(TrackingEnv):
     u_bounds = ((-1.5, -2.0), (1.5, 2.0))
     uref_bounds = ((-1.0, 0.0), (1.0, 0.0))
 
+    # etc
+    pos_indices = (0, 1)
     angle_indices = (2,)
     gust_bounds = ((0.0, 0.0, 0.0, -0.05), (0.0, 0.0, 0.0, 0.05))
 

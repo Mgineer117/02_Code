@@ -68,6 +68,8 @@ def train_dynamics_model(
     # prepare training and validation data
     data = collect_reference_trajectories(eval_env, num_samples)
     x, u, x_dot = (torch.as_tensor(data[key], dtype=torch.float32) for key in ("x", "u", "x_dot"))
+    non_pos_indices = eval_env.get_attr("_non_pos_indices", indices=0)[0]
+    x = x[:, non_pos_indices]
 
     split_ratio = 0.8
     train_x, train_u, train_x_dot = (tensor[: int(split_ratio * len(tensor))] for tensor in (x, u, x_dot))
@@ -79,7 +81,7 @@ def train_dynamics_model(
     test_raw_x = np.random.uniform(*x_bounds, size=(num_samples, x_dot.shape[1]))
     test_u = np.random.uniform(*u_bounds, size=(num_samples, u.shape[1]))
     test_x_dot = eval_env.env_method("true_dynamics", test_raw_x, test_u, indices=0)[0]
-    test_x = eval_env.env_method("_embed", test_raw_x, indices=0)[0]
+    test_x = eval_env.env_method("_embed", test_raw_x, indices=0)[0][:, non_pos_indices]
     test_x, test_u, test_x_dot = (torch.as_tensor(values, dtype=torch.float32) for values in (test_x, test_u, test_x_dot))
 
     # prepare a model

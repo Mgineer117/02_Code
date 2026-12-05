@@ -19,6 +19,8 @@ class SegwayEnv(TrackingEnv):
     # We add this as harmonic uref does not produce stabilizing; this adds harmonic + lqr_stabilizing.
     reference_gain = np.array([-10.47587042, -32.93856432, -25.46074223, -11.55510076])
 
+    # etc
+    pos_indices = (0,)
     angle_indices = (1,)
     gust_bounds = ((0.0, 0.0, -0.1, -0.1), (0.0, 0.0, 0.1, 0.1))
 

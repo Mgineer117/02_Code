@@ -20,10 +20,11 @@ class TrackingEnv(gym.Env):
         self.raw_x_dim = len(self.x_bounds[0])
 
         self.x_dim = self.raw_x_dim + len(self.angle_indices)
-        self.x_space = gym.spaces.Box(-np.inf, np.inf, shape=(self.x_dim,), dtype=np.float32)
+        self._non_pos_indices = [i for i in range(self.x_dim) if i not in self.pos_indices]
+        self.x_space = gym.spaces.Box(-np.inf, np.inf, shape=(len(self._non_pos_indices),), dtype=np.float32)
 
         # Define xref space
-        self.xref_space = gym.spaces.Box(-np.inf, np.inf, shape=(self.x_dim,), dtype=np.float32)
+        self.xref_space = gym.spaces.Box(-np.inf, np.inf, shape=self.x_space.shape, dtype=np.float32)
 
         # Define xi space
         uref_low, uref_high = np.asarray(self.uref_bounds, dtype=np.float32)
@@ -37,7 +38,8 @@ class TrackingEnv(gym.Env):
         if xi_dim:
             self.xi_space = gym.spaces.Box(-np.inf, np.inf, shape=(xi_dim,), dtype=np.float32)
 
-        self.observation_space = gym.spaces.Dict({
+        self.observation_space = self.obs_space = gym.spaces.Dict({
+            "rel_pos": gym.spaces.Box(-np.inf, np.inf, shape=(len(self.pos_indices),), dtype=np.float32),
             "x": self.x_space,
             "xref": self.xref_space,
             **({"xi": self.xi_space} if xi_dim else {}),
@@ -155,14 +157,13 @@ class TrackingEnv(gym.Env):
         return np.stack(coordinates, axis=-1)
 
     def _learned_f_and_B(self, raw_x, u):
+        model_input = self._embed(raw_x)[..., self._non_pos_indices].astype(np.float32)
         with torch.no_grad():
             if isinstance(self.model, DynamicsModelEnsemble):
-                input_dim = self.model.models[0].x_embed_dim
-                model_input = self._embed(raw_x) if input_dim != self.raw_x_dim else raw_x
                 f, B = self.model.predict_members(torch.as_tensor(model_input, dtype=torch.float32))
                 f, B = f.mean(dim=0), B.mean(dim=0)
             else:
-                f, B = self.model(raw_x, u)
+                f, B = self.model(model_input, u)
         return np.asarray(f), np.asarray(B)
 
     def integrate(self, raw_x, x_dot):
@@ -200,10 +201,13 @@ class TrackingEnv(gym.Env):
 
     def _observe(self):
         self.x = self._embed(self.raw_x).astype(np.float32)
+        pos = list(self.pos_indices)
+        rel_pos = self.raw_x[pos] - self.raw_xref[self._step, pos]
 
         observation = {
-            "x": self.x,
-            "xref": self.xref[self._step],
+            "rel_pos": rel_pos.astype(np.float32),
+            "x": self.x[self._non_pos_indices],
+            "xref": self.xref[self._step, self._non_pos_indices],
         }
         if self.xi.size:
             xi = self.xi
@@ -219,11 +223,19 @@ class TrackingEnv(gym.Env):
         return float(np.square(error).sum())
 
     def _info(self):
+        pos = list(self.pos_indices)
+        rel_raw_xrefs = self.raw_xref[self._step:].copy()
+        rel_xrefs = self.xref[self._step:].copy()
+        rel_raw_xrefs[:, pos] -= self.raw_x[pos]
+        rel_xrefs[:, pos] = rel_raw_xrefs[:, pos]
+
         return {
             "tracking_error": self._tracking_error,
             "normalized_tracking_error": self._normalized_tracking_error,
             "remaining_xrefs": self.xref[self._step:].copy(),
             "remaining_raw_xrefs": self.raw_xref[self._step:].copy(),
+            "remaining_rel_xrefs": rel_xrefs,
+            "remaining_rel_raw_xrefs": rel_raw_xrefs,
             "remaining_urefs": self.uref[self._step:].copy(),
         }
 

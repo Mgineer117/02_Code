@@ -30,6 +30,8 @@ class QuadrotorEnv(TrackingEnv):
     # Discrete LQR for the roll and pitch integrators, with Q = 8 I and R = 0.5 I.
     reference_gain = 3.80499688
 
+    # etc
+    pos_indices = (0, 1,)
     angle_indices = (7, 8, 9)
     gust_bounds = (
         (0.0, 0.0, 0.0, -0.2, -0.2, -0.2, 0.0, 0.0, 0.0, 0.0),

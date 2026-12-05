@@ -42,6 +42,8 @@ class NeuralLanderEnv(TrackingEnv):
         [-0.00362598, 0.02661861, 0.71512248],
     ])
 
+    # etc
+    pos_indices = (0, 1)
     angle_indices = ()
     gust_bounds = ((0.0, 0.0, 0.0, -0.2, -0.2, -0.2), (0.0, 0.0, 0.0, 0.2, 0.2, 0.2))
 
