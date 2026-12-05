@@ -99,9 +99,14 @@ class CriticMlpNetwork(nn.Module):
         return self.value(torch.cat((state, summary), dim=-1))
 
 
+class CriticStateNetwork(nn.Sequential):
+    def __init__(self, state_dim):
+        super().__init__(*create_mlp(state_dim, 1, [128, 128], nn.Tanh))
+
+
 class ContractionActorCritic(MultiInputActorCriticPolicy):
     def __init__(self, *args, critic="mlp", **kwargs):
-        critics = {"gru": CriticGruNetwork, "mlp": CriticMlpNetwork}
+        critics = {"gru": CriticGruNetwork, "mlp": CriticMlpNetwork, "state": CriticStateNetwork}
         self.critic_class = critics[critic]
         kwargs["share_features_extractor"] = False
         super().__init__(*args, **kwargs)
@@ -117,7 +122,9 @@ class ContractionActorCritic(MultiInputActorCriticPolicy):
         if [key for key, _ in obs_items[-2:]] != ["future_xrefs", "future_xref_length"]:
             raise ValueError("ContractionActorCritic requires future_xrefs and future_xref_length as the last observation fields")
         actor_space = Dict(obs_items[:-2])
-        critic_space = Dict([(key, space) for key, space in obs_items if key != "uref"])
+        uses_future = self.critic_class is not CriticStateNetwork
+        critic_items = obs_items if uses_future else obs_items[:-2]
+        critic_space = Dict([(key, space) for key, space in critic_items if key != "uref"])
         self.features_extractor = self.pi_features_extractor = CombinedExtractor(actor_space)
         self.vf_features_extractor = CombinedExtractor(critic_space)
         self.features_dim = self.pi_features_extractor.features_dim
@@ -126,7 +133,11 @@ class ContractionActorCritic(MultiInputActorCriticPolicy):
 
         # self.log_std for stochasticity is implemented within sb3
         self.action_net = ActorNetwork(actor_space, self.action_space)
-        self.value_net = self.critic_class(self.action_net.state_dim, critic_space["future_xrefs"].shape)
+        state_dim = self.action_net.state_dim
+        if uses_future:
+            self.value_net = self.critic_class(state_dim, critic_space["future_xrefs"].shape)
+        else:
+            self.value_net = CriticStateNetwork(state_dim)
         if self.ortho_init:
             self.action_net.apply(partial(self.init_weights, gain=0.01))
             self.value_net.apply(partial(self.init_weights, gain=1))
