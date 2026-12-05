@@ -79,7 +79,7 @@ class CriticNetwork(nn.Module):
         return self.value(torch.cat((state, summary), dim=-1))
 
 
-class OurPolicy(MultiInputActorCriticPolicy):
+class ContractionActorCritic(MultiInputActorCriticPolicy):
     def __init__(self, *args, **kwargs):
         kwargs["share_features_extractor"] = False
         super().__init__(*args, **kwargs)
@@ -93,7 +93,7 @@ class OurPolicy(MultiInputActorCriticPolicy):
         """
         obs_items = list(self.observation_space.spaces.items())
         if [key for key, _ in obs_items[-2:]] != ["future_xrefs", "future_xref_length"]:
-            raise ValueError("OurPolicy requires future_xrefs and future_xref_length as the last observation fields")
+            raise ValueError("ContractionActorCritic requires future_xrefs and future_xref_length as the last observation fields")
         actor_space = Dict(obs_items[:-2])
         critic_space = Dict([(key, space) for key, space in obs_items if key != "uref"])
         self.features_extractor = self.pi_features_extractor = CombinedExtractor(actor_space)

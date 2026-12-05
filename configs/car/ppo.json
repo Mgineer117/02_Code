@@ -1,5 +1,5 @@
 {
-  "policy": "MultiInputPolicy",
+  "policy": "ContractionActorCritic",
   "learning_rate": 0.0003,
   "n_steps": 256,
   "batch_size": 64,
