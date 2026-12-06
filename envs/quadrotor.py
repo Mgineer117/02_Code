@@ -30,7 +30,7 @@ class QuadrotorEnv(TrackingEnv):
     uref_bounds = ((-10.0, -0.75, -0.75, -0.5), (10.0, 0.75, 0.75, 0.5))
 
     # etc
-    pos_indices = (0, 1, 2)
+    pos_indices = (0, 1,)
     angle_indices = (7, 8, 9)
     gust_bounds = (
         (0.0, 0.0, 0.0, -0.2, -0.2, -0.2, 0.0, 0.0, 0.0, 0.0),
