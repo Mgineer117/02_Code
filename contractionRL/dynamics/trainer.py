@@ -65,7 +65,7 @@ def _collect_noisy_trajectories(eval_env, num_samples):
                     tau = np.minimum(uref_t - u_low, u_high - uref_t) / 3
                     u = np.clip(uref_t + np.random.normal(scale=tau), u_low, u_high)
 
-                x_dot = eval_env.env_method("true_dynamics", x, u, indices=index)[0]
+                x_dot, _ = eval_env.env_method("true_dynamics", x, u, indices=index)[0]
                 next_x = eval_env.env_method("integrate", x, x_dot, indices=index)[0]
                 if not np.isfinite(x_dot).all() or not np.isfinite(next_x).all():
                     break
@@ -98,7 +98,7 @@ def train_dynamics_model(
 
     # prepare training and validation data
     data = _collect_noisy_trajectories(eval_env, num_samples)
-    data["x"] = eval_env.env_method("encode_dynamics_state", data["x"], indices=0)[0]
+    data["x"] = eval_env.env_method("encode_x", data["x"], indices=0)[0]
     x, u, x_dot = (torch.as_tensor(data[key], dtype=torch.float32) for key in ("x", "u", "x_dot"))
 
     split_ratio = 0.8
@@ -110,8 +110,8 @@ def train_dynamics_model(
     u_bounds = eval_env.get_attr("u_bounds", indices=0)[0]
     test_x = np.random.uniform(*x_bounds, size=(num_samples, x_dot.shape[1]))
     test_u = np.random.uniform(*u_bounds, size=(num_samples, u.shape[1]))
-    test_x_dot = eval_env.env_method("true_dynamics", test_x, test_u, indices=0)[0]
-    test_features = eval_env.env_method("encode_dynamics_state", test_x, indices=0)[0]
+    test_x_dot, _ = eval_env.env_method("true_dynamics", test_x, test_u, indices=0)[0]
+    test_features = eval_env.env_method("encode_x", test_x, indices=0)[0]
     test_features, test_u, test_x_dot = (
         torch.as_tensor(values, dtype=torch.float32) for values in (test_features, test_u, test_x_dot)
     )

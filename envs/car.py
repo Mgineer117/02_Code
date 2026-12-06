@@ -1,6 +1,9 @@
-"""Car dynamics in state order [px, py, yaw, speed]."""
+"""Car dynamics with x ordered as [px, py, yaw, speed]."""
 
 import numpy as np
+import torch
+
+from contractionRL.dynamics.models import DynamicsModelEnsemble
 
 from .tracking import TrackingEnv
 
@@ -23,13 +26,47 @@ class CarEnv(TrackingEnv):
 
     dt, duration = 0.03, 9.0
 
+    def encode_x(self, x):
+        ops = torch if torch.is_tensor(x) else np
+        features = []
+        for i, value in enumerate(ops.moveaxis(x, -1, 0)):
+            if i in self.angle_indices:
+                features.extend((ops.cos(value), ops.sin(value)))
+            elif i not in self.pos_indices:
+                features.append(value)
+        return ops.stack(features, axis=-1) if features else x[..., :0]
+
+    def get_f_and_B(self, x, u):
+        ops = torch if torch.is_tensor(x) else np
+        _, _, yaw, speed = ops.moveaxis(x, -1, 0)
+        zero = ops.zeros_like(speed)
+        f = ops.stack((speed * ops.cos(yaw), speed * ops.sin(yaw), zero, zero), axis=-1)
+        B = ops.eye(self.x_dim, dtype=f.dtype, device=f.device)[:, -self.u_dim:]
+        return f, B
+
+    def get_A_Jacobian(self, x, u):
+        return self._dynamics_jacobian(x, u, self.get_f_and_B)
+
+    def _dynamics_jacobian(self, x, u, get_f_and_B):
+        x = torch.as_tensor(x, dtype=torch.float64)
+        u = torch.as_tensor(u, dtype=x.dtype, device=x.device)
+        batch_shape = torch.broadcast_shapes(x.shape[:-1], u.shape[:-1])
+        x = x.expand(*batch_shape, self.x_dim).reshape(-1, self.x_dim)
+        u = u.expand(*batch_shape, self.u_dim).reshape(-1, self.u_dim)
+
+        def x_dot(x, u):
+            f, B = get_f_and_B(x, u)
+            return f + B @ u.to(B)
+
+        A = torch.func.vmap(torch.func.jacrev(x_dot))(x, u)
+        return A.reshape(*batch_shape, self.x_dim, self.x_dim).detach().cpu().numpy()
+
     def true_dynamics(self, x, u):
-        # x_dot = f(x) + B(x)U
-        _, _, yaw, speed = np.moveaxis(x, -1, 0)
-        yaw_rate, acceleration = np.moveaxis(u, -1, 0)
-        return np.stack((speed * np.cos(yaw), speed * np.sin(yaw), yaw_rate, acceleration), axis=-1)
+        f, B = self.get_f_and_B(x, u)
+        return f + (B @ np.expand_dims(u, -1)).squeeze(-1), {"f": f, "B": B}
 
     learned_dynamics = true_dynamics
+    dynamics = true_dynamics
 
     def project(self, x):
         low, high = self.x_bounds
@@ -43,12 +80,28 @@ class LearnedCarEnv(CarEnv):
         # f, B = model(x,u)
         self.model = model
 
-    def get_f_and_B(self, x, u):
-        return self._learned_f_and_B(x, u)
+    def get_learned_f_and_B(self, x, u):
+        x = self.encode_x(x)
+        if isinstance(self.model, DynamicsModelEnsemble):
+            f, B = self.model.predict_members(torch.as_tensor(x, dtype=torch.float32))
+            f, B = f.mean(dim=0), B.mean(dim=0)
+        else:
+            f, B = self.model(torch.as_tensor(x, dtype=torch.float32), torch.as_tensor(u, dtype=torch.float32))
+        return f, B
 
-    def learned_dynamics(self, x, u):
-        # x_dot = f(x) + B(x)U
-        f, B = self.get_f_and_B(x, u)
-        return f + B @ u
+    def get_learned_A_Jacobian(self, x, u):
+        return self._dynamics_jacobian(x, u, self.get_learned_f_and_B)
+
+    def dynamics(self, x, u, as_tensor=False):
+        # x_dot = f(x) + B(x)u
+        if as_tensor:
+            f, B = self.get_learned_f_and_B(x, u)
+            u = torch.as_tensor(u, dtype=B.dtype, device=B.device)
+            return f + (B @ u.unsqueeze(-1)).squeeze(-1), {"f": f, "B": B}
+        else:
+            with torch.no_grad():
+                f, B = self.get_learned_f_and_B(x, u)
+                f, B = f.detach().cpu().numpy(), B.detach().cpu().numpy()
+                return f + (B @ np.expand_dims(u, -1)).squeeze(-1), {"f": f, "B": B}
 
     

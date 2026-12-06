@@ -81,8 +81,9 @@ class TrackingEnv(gym.Env):
         if self._gust_steps == 0:
             self._sample_gust()
 
-        # for eval_env, learned_dynamics = true_dynamics
-        derivative = self.learned_dynamics(self.x, u) + self._gust
+        # for eval_env, dynamics is true dynamics
+        x_dot, _ = self.dynamics(self.x, u)
+        derivative = x_dot + self._gust
         next_x = self.integrate(self.x, derivative)
         finite = np.isfinite(derivative).all() and np.isfinite(next_x).all()
         terminated = bool(not finite or (self.terminate_on_failure and self.failed(next_x)))
@@ -98,7 +99,7 @@ class TrackingEnv(gym.Env):
         return self._observe(), reward, terminated, self._step == self.episode_steps, self._info()
 
     def initial_pair(self):
-        # Sample a reference trajectory and an initial agent state
+        # Sample the initial xref and x.
         xref_0 = self.np_random.uniform(*self.xref_bounds)
         error = self.np_random.uniform(*self.error_bounds)
         return xref_0, xref_0 + error
@@ -120,7 +121,8 @@ class TrackingEnv(gym.Env):
             xref[0] = xref_0
             for i, excitation in enumerate(excitations):
                 uref[i] = np.clip(self.reference_control(xref[i], excitation), uref_low, uref_high)
-                xref[i + 1] = self.integrate(xref[i], self.true_dynamics(xref[i], uref[i]))
+                x_dot, _ = self.true_dynamics(xref[i], uref[i])
+                xref[i + 1] = self.integrate(xref[i], x_dot)
             return xref, uref, trim
 
         def _validate_reference(xref):
@@ -150,27 +152,9 @@ class TrackingEnv(gym.Env):
 
         raise RuntimeError("Could not sample a reference trajectory inside the tracking domain")
 
-    def encode_dynamics_state(self, state):
-        coordinates = []
-        for i, value in enumerate(np.moveaxis(state, -1, 0)):
-            if i in self.angle_indices:
-                coordinates.extend((np.cos(value), np.sin(value)))
-            elif i not in self.pos_indices:
-                coordinates.append(value)
-        return np.stack(coordinates, axis=-1) if coordinates else state[..., :0]
-
-    def _learned_f_and_B(self, x, u):
-        model_input = self.encode_dynamics_state(x).astype(np.float32)
-        with torch.no_grad():
-            if isinstance(self.model, DynamicsModelEnsemble):
-                f, B = self.model.predict_members(torch.as_tensor(model_input, dtype=torch.float32))
-                f, B = f.mean(dim=0), B.mean(dim=0)
-            else:
-                f, B = self.model(model_input, u)
-        return np.asarray(f), np.asarray(B)
 
     def integrate(self, x, x_dot):
-        assert x.shape[-1] == self.x_dim, "Integration requires a physical state."
+        assert x.shape[-1] == self.x_dim, "Integration requires physical coordinates x."
 
         # Wrap physical angles after the Euler step.
         next_x = x + self.dt * x_dot
@@ -178,19 +162,19 @@ class TrackingEnv(gym.Env):
         next_x[angles] = (next_x[angles] + np.pi) % (2.0 * np.pi) - np.pi
         return next_x
 
-    def failed(self, state):
-        # Check if the state is outside the tracking domain.
+    def failed(self, x):
+        # Check if x is outside the tracking domain.
         return False
 
-    def project(self, state):
-        # Project the state back into the tracking domain.
-        return state
+    def project(self, x):
+        # Project x back into the tracking domain.
+        return x
 
     def reference_trim(self, xref_0):
         # Return a reference trim that keeps the reference trajectory inside the tracking domain.
         return 0.0
 
-    def reference_control(self, state, excitation):
+    def reference_control(self, x, excitation):
         # Return a reference control that keeps the reference trajectory inside the tracking domain.
         return excitation
 
