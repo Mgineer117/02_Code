@@ -27,7 +27,7 @@ def call_train_env(eval_env, args):
     dynamics_model_path = Path(__file__).resolve().parent / "envs" / "assets" / args.task / f"{args.seed}.pth"
     weights = torch.load(dynamics_model_path, map_location="cpu", weights_only=True)
     dynamics_model = DynamicsModelEnsemble(
-        x_dim=eval_env.get_attr("raw_x_dim")[0],
+        x_dim=eval_env.get_attr("x_dim")[0],
         x_embed_dim=weights["models.0.f_fc1.weight"].shape[1],
         u_dim=eval_env.get_attr("u_dim")[0],
     )

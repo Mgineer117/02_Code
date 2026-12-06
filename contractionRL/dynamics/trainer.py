@@ -10,7 +10,7 @@ from .models import DynamicsModelEnsemble
 
 
 def collect_reference_trajectories(eval_env, num_samples: int) -> dict[str, np.ndarray]:
-    """Collect (x, u, x_dot) samples from disturbance-free analytical references."""
+    """Collect physical (x, u, x_dot) samples from disturbance-free analytical references."""
 
     dt = eval_env.get_attr("dt")[0]
     angle_indice = eval_env.get_attr("angle_indices")[0]
@@ -19,13 +19,11 @@ def collect_reference_trajectories(eval_env, num_samples: int) -> dict[str, np.n
     remaining = num_samples
     while remaining:
         eval_env.reset()
-        for raw_xref, xref, uref in zip(
-            eval_env.get_attr("raw_xref"), eval_env.get_attr("xref"), eval_env.get_attr("uref"),
-        ):
+        for xref, uref in zip(eval_env.get_attr("xref"), eval_env.get_attr("uref")):
 
             # for the first and last few samples, we use forward backward fourth-order differences
             angles = list(angle_indice) 
-            x_unwrapped = raw_xref.astype(float, copy=True)
+            x_unwrapped = xref.astype(float, copy=True)
             x_unwrapped[:, angles] = np.unwrap(x_unwrapped[:, angles], axis=0) # need to unwrap angles for continuous differentiation
             denominator = 12.0 * dt
 
@@ -65,9 +63,8 @@ def train_dynamics_model(
 
     # prepare training and validation data
     data = collect_reference_trajectories(eval_env, num_samples)
+    data["x"] = eval_env.env_method("encode_dynamics_state", data["x"], indices=0)[0]
     x, u, x_dot = (torch.as_tensor(data[key], dtype=torch.float32) for key in ("x", "u", "x_dot"))
-    non_pos_indices = eval_env.get_attr("_non_pos_indices", indices=0)[0]
-    x = x[:, non_pos_indices]
 
     split_ratio = 0.8
     train_x, train_u, train_x_dot = (tensor[: int(split_ratio * len(tensor))] for tensor in (x, u, x_dot))
@@ -76,11 +73,13 @@ def train_dynamics_model(
     # prepare a test set for evaluation
     x_bounds = eval_env.get_attr("x_bounds", indices=0)[0]
     u_bounds = eval_env.get_attr("u_bounds", indices=0)[0]
-    test_raw_x = np.random.uniform(*x_bounds, size=(num_samples, x_dot.shape[1]))
+    test_x = np.random.uniform(*x_bounds, size=(num_samples, x_dot.shape[1]))
     test_u = np.random.uniform(*u_bounds, size=(num_samples, u.shape[1]))
-    test_x_dot = eval_env.env_method("true_dynamics", test_raw_x, test_u, indices=0)[0]
-    test_x = eval_env.env_method("_embed", test_raw_x, indices=0)[0][:, non_pos_indices]
-    test_x, test_u, test_x_dot = (torch.as_tensor(values, dtype=torch.float32) for values in (test_x, test_u, test_x_dot))
+    test_x_dot = eval_env.env_method("true_dynamics", test_x, test_u, indices=0)[0]
+    test_features = eval_env.env_method("encode_dynamics_state", test_x, indices=0)[0]
+    test_features, test_u, test_x_dot = (
+        torch.as_tensor(values, dtype=torch.float32) for values in (test_features, test_u, test_x_dot)
+    )
 
     # prepare a model
     dynamics_model = DynamicsModelEnsemble(x_dim=x_dot.shape[1], x_embed_dim=x.shape[1], u_dim=u.shape[1])
@@ -116,7 +115,7 @@ def train_dynamics_model(
 
         # test loss
         with torch.no_grad():
-            f_test, B_test = dynamics_model.predict_members(test_x)
+            f_test, B_test = dynamics_model.predict_members(test_features)
             prediction_test = f_test.mean(dim=0) + (B_test.mean(dim=0) @ test_u.unsqueeze(-1)).squeeze(-1)
             test_loss = (prediction_test - test_x_dot).square().sum(dim=-1).mean()
 

@@ -7,11 +7,10 @@ from .tracking import TrackingEnv
 
 class CarEnv(TrackingEnv):
     # x: [px, py, yaw, speed]
-    x_bounds = ((-10.0, -10.0, -np.pi, 1.0), (10.0, 10.0, np.pi, 2.0))
+    x_bounds = ((-15.0, -15.0, -np.pi, 1.0), (15.0, 15.0, np.pi, 2.0))
     xref_bounds = ((-3.0, -3.0, -(1/3)*np.pi, 4/3), (3.0, 3.0, (1/3)*np.pi, 5/3))
     error_bounds = ((-2.0, -2.0, -(1/3)*np.pi, -1/3), (2.0, 2.0, (1/3)*np.pi, 1/3))
-    reference_excitation = (1.0, 0.07)
-
+    
     # u: [yaw_rate, acceleration]
     u_bounds = ((-1.5, -2.0), (1.5, 2.0))
     uref_bounds = ((-1.0, 0.0), (1.0, 0.0))
@@ -20,12 +19,13 @@ class CarEnv(TrackingEnv):
     pos_indices = (0, 1)
     angle_indices = (2,)
     gust_bounds = ((0.0, 0.0, 0.0, -0.05), (0.0, 0.0, 0.0, 0.05))
+    reference_excitation = (1.0, 0.07)
 
     dt, duration = 0.03, 9.0
 
-    def true_dynamics(self, raw_x, u):
+    def true_dynamics(self, x, u):
         # x_dot = f(x) + B(x)U
-        _, _, yaw, speed = np.moveaxis(raw_x, -1, 0)
+        _, _, yaw, speed = np.moveaxis(x, -1, 0)
         yaw_rate, acceleration = np.moveaxis(u, -1, 0)
         return np.stack((speed * np.cos(yaw), speed * np.sin(yaw), yaw_rate, acceleration), axis=-1)
 

@@ -9,20 +9,21 @@ class SegwayEnv(TrackingEnv):
     # x: [px, pitch, speed, pitch_rate]
     x_bounds = ((-5.0, -0.90, -1.0, -np.pi), (5.0, 0.90, 1.0, np.pi))
     xref_bounds = ((-2.0, -0.3, -1/3, -np.pi / 3), (2.0, 0.3, 1/3, np.pi / 3))
-    error_bounds = ((-1.0, -0.2, -1/3, -np.pi / 3), (1.0, 0.2, 1/3, np.pi / 3))
-    reference_excitation = 0.25
+    error_bounds = ((-1.0, -0.1, -1/3, -np.pi / 3), (1.0, 0.1, 1/3, np.pi / 3))
 
     # u: [motor_voltage]
     u_bounds = ((-15.0,), (15.0,))
     uref_bounds = ((-5.0,), (5.0,))
-    # Discrete LQR about upright with Q = diag(30, 35, 4, 2) and R = 0.2.
-    # We add this as harmonic uref does not produce stabilizing; this adds harmonic + lqr_stabilizing.
-    reference_gain = np.array([-10.47587042, -32.93856432, -25.46074223, -11.55510076])
+    
 
     # etc
     pos_indices = (0,)
     angle_indices = (1,)
     gust_bounds = ((0.0, 0.0, -0.1, -0.1), (0.0, 0.0, 0.1, 0.1))
+    reference_excitation = 0.25
+    # Discrete LQR about upright with Q = diag(30, 35, 4, 2) and R = 0.2.
+    # We add this as harmonic uref does not produce stabilizing; this adds harmonic + lqr_stabilizing.
+    reference_gain = np.array([-10.47587042, -32.93856432, -25.46074223, -11.55510076])
 
     dt, duration = 0.03, 9.0
     failure_penalty = 10.0
@@ -30,9 +31,9 @@ class SegwayEnv(TrackingEnv):
     def reference_control(self, x, excitation):
         return excitation - (x @ self.reference_gain)[..., None]
 
-    def true_dynamics(self, raw_x, u):
+    def true_dynamics(self, x, u):
         # x_dot = f(x) + B(x)U
-        _, pitch, speed, pitch_rate = np.moveaxis(raw_x, -1, 0)
+        _, pitch, speed, pitch_rate = np.moveaxis(x, -1, 0)
         voltage = u[..., 0]
         c, s = np.cos(pitch), np.sin(pitch)
         dv = (c * (9.8 * s + 11.5 * speed) + 68.4 * speed - 1.2 * pitch_rate**2 * s) / (c - 24.7)

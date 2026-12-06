@@ -20,11 +20,10 @@ WEIGHTS_PATH = Path(__file__).parent / "assets" / "neurallander" / "Fa_net_12_3_
 
 class NeuralLanderEnv(TrackingEnv):
     # x: [px, py, height_agl, vx, vy, vz]
+    dynamics_pos_indices = (0, 1)
     x_bounds = ((-6.0, -6.0, 0.0, -1.0, -1.0, -1.0), (6.0, 6.0, 1.4, 1.0, 1.0, 1.0))
-    xref_bounds = ((-2.0, -2.0, 0.45, -0.3, -0.3, -0.3), (2.0, 2.0, 0.85, 0.3, 0.3, 0.3))
+    xref_bounds = ((-2.0, -2.0, 0.45, -0.3, -0.3, -0.3), (2.0, 2.0, 0.65, 0.3, 0.3, 0.3))
     error_bounds = ((-1.0, -1.0, -0.25, -0.25, -0.25, -0.15), (1.0, 1.0, 0.25, 0.25, 0.25, 0.15))
-    reference_excitation = 0.25
-    include_reference_trim = True
 
     # u: [ax, ay, az] relative to hover
     u_bounds = (
@@ -43,9 +42,11 @@ class NeuralLanderEnv(TrackingEnv):
     ])
 
     # etc
-    pos_indices = (0, 1)
+    pos_indices = (0, 1, 2)
     angle_indices = ()
     gust_bounds = ((0.0, 0.0, 0.0, -0.2, -0.2, -0.2), (0.0, 0.0, 0.0, 0.2, 0.2, 0.2))
+    reference_excitation = 0.25
+    include_reference_trim = True
 
     dt, duration = 0.03, 9.0
 
@@ -73,9 +74,9 @@ class NeuralLanderEnv(TrackingEnv):
     def reference_control(self, x, excitation):
         return excitation - x[..., 3:] @ self.reference_gain.T
 
-    def true_dynamics(self, raw_x, u):
+    def true_dynamics(self, x, u):
         # x_dot = f(x) + B(x)U
-        return np.concatenate((raw_x[..., 3:], self.aerodynamic_force(raw_x) / MASS + u), axis=-1)
+        return np.concatenate((x[..., 3:], self.aerodynamic_force(x) / MASS + u), axis=-1)
 
     learned_dynamics = true_dynamics
 

@@ -3,13 +3,57 @@ from functools import partial
 import torch
 from gymnasium.spaces import Dict, flatdim
 from stable_baselines3.common.policies import MultiInputActorCriticPolicy
-from stable_baselines3.common.torch_layers import CombinedExtractor, create_mlp
+from stable_baselines3.common.torch_layers import BaseFeaturesExtractor, CombinedExtractor, create_mlp
 from torch import nn
-from torch.nn.utils.rnn import pack_padded_sequence
+
+
+class ContractionExtractor(BaseFeaturesExtractor):
+    """Embed angles, use relative positions, and append the reference action."""
+
+    def __init__(self, observation_space: Dict) -> None:
+        x_dim = flatdim(observation_space["x"])
+        u_dim = flatdim(observation_space["uref"])
+        xi_dim = flatdim(observation_space["xi"]) if "xi" in observation_space.spaces else 0
+
+        # gym env just has pos state and angle state as just auxiliary
+        pos_dim = flatdim(observation_space["pos_indices"]) if "pos_indices" in observation_space.spaces else 0
+        angle_dim = flatdim(observation_space["angle_indices"]) if "angle_indices" in observation_space.spaces else 0
+
+        features_dim = 2*x_dim - pos_dim + 2*angle_dim + u_dim + xi_dim
+
+        # run base extractor
+        super().__init__(observation_space, features_dim)
+
+    def _embed_angles(self, x: torch.Tensor, angle_indices: torch.Tensor, non_pos: torch.Tensor) -> torch.Tensor:
+        """Embed angles in the non-position coordinates."""
+        is_angle = torch.zeros_like(x, dtype=torch.bool).scatter_(-1, angle_indices, True)
+        values = torch.stack((torch.where(is_angle, x.cos(), x), x.sin()), dim=-1)
+        keep = torch.stack((non_pos, is_angle), dim=-1)
+        return values[keep].reshape(*x.shape[:-1], self.remainder_dim)
+
+    def forward(self, observations: dict[str, torch.Tensor]) -> torch.Tensor:
+        # given obs dict, we replace pos to rel_pos and embed angles to sin/cos
+        x = observations["x"]
+        xref = observations["xref"]
+        uref = observations["uref"]
+        xi = observations.get("xi", None)
+
+        pos_indices = observations.get("pos_indices", x[..., :0]).long()
+        non_pos = torch.ones_like(x, dtype=torch.bool).scatter_(-1, pos_indices, False)
+        angle_indices = observations.get("angle_indices", x[..., :0]).long()
+
+        rel_pos = (x - xref).gather(-1, pos_indices)
+        x_remainder = self._embed_angles(x, angle_indices, non_pos)
+        xref_remainder = self._embed_angles(xref, angle_indices, non_pos)
+
+        features = (rel_pos, x_remainder, xref_remainder)
+        if xi is not None:
+            features = (*features, xi)
+        return torch.cat((*features, uref), dim=-1)
 
 
 class ActorNetwork(nn.Module):
-    def __init__(self, observation_space, action_space):
+    def __init__(self, extractor, action_space):
         """Residual Gaussian policy.
 
         error = concat(rel_pos, x_remainder - xref_remainder)
@@ -25,11 +69,10 @@ class ActorNetwork(nn.Module):
         where noise is standard Gaussian and * is elementwise.
         """
         super().__init__()
-        self.keys = tuple(observation_space.spaces)
-        self.sizes = tuple(map(flatdim, observation_space.spaces.values()))
-        self.error_dim = flatdim(observation_space["rel_pos"]) + flatdim(observation_space["x_remainder"])
+        self.sizes = extractor.state_sizes
+        self.error_dim = sum(self.sizes[:2])
         self.action_dim = flatdim(action_space)
-        self.state_dim = sum(self.sizes) - self.action_dim
+        self.state_dim = sum(self.sizes)
 
         alpha = 0.25 * (action_space.high - action_space.low)
         self.register_buffer("alpha", torch.as_tensor(alpha, dtype=torch.float32).flatten())
@@ -38,10 +81,9 @@ class ActorNetwork(nn.Module):
         self.matrices = nn.Sequential(*create_mlp(self.state_dim, output_dim, [128, 128], nn.Tanh))
 
     def forward(self, features):
-        fields = dict(zip(self.keys, features.split(self.sizes, dim=-1)))
-        uref = fields.pop("uref")
-        error = torch.cat((fields["rel_pos"], fields["x_remainder"] - fields["xref_remainder"]), dim=-1)
-        state = torch.cat(tuple(fields.values()), dim=-1)
+        state, uref = features.split((self.state_dim, self.action_dim), dim=-1)
+        rel_pos, x, xref, _ = state.split(self.sizes, dim=-1)
+        error = torch.cat((rel_pos, x - xref), dim=-1)
 
         n, m = self.error_dim, self.action_dim
         theta1, theta2 = self.matrices(state).split((m * n, n * n), dim=-1)
@@ -61,22 +103,10 @@ class CriticGruNetwork(nn.Module):
 
     def forward(self, features):
         state = features[:, :self.state_dim]
-        xrefs = features[:, self.state_dim:-1].unflatten(-1, self.reference_shape)
-        lengths = features[:, -1].long()
-        valid = lengths > 0
-        summary = xrefs.new_zeros((len(xrefs), self.gru.hidden_size))
-        if valid.any():
-            lengths = lengths[valid]
-            steps = torch.arange(xrefs.shape[1], device=xrefs.device)
-            # Reverse only the valid prefix so the nearest reference reaches the GRU last.
-            reverse_indices = (lengths[:, None] - 1 - steps).clamp_min(0)
-            xrefs = xrefs[valid].gather(1, reverse_indices.unsqueeze(-1).expand(-1, -1, xrefs.shape[-1]))
-            packed_xrefs = pack_padded_sequence(
-                xrefs, lengths.cpu(), batch_first=True, enforce_sorted=False,
-            )
-            _, hidden = self.gru(packed_xrefs)
-            summary[valid] = hidden[-1]
-        return self.value(torch.cat((state, summary), dim=-1))
+        xrefs = features[:, self.state_dim:].unflatten(-1, self.reference_shape)
+        # Process the nearest reference last.
+        _, hidden = self.gru(xrefs.flip(1))
+        return self.value(torch.cat((state, hidden[-1]), dim=-1))
 
 
 class CriticMlpNetwork(nn.Module):
@@ -84,29 +114,27 @@ class CriticMlpNetwork(nn.Module):
         super().__init__()
         self.state_dim = state_dim
         embedding_dim = state_dim
-        self.episode_steps, x_dim = reference_shape
+        steps, x_dim = reference_shape
 
         self.xref_encoder = nn.Sequential(*create_mlp(
-            self.episode_steps * x_dim + 1, embedding_dim, [256, 256, 256, 256], nn.Tanh,
+            steps * x_dim, embedding_dim, [256, 256, 256, 256], nn.Tanh,
         ))
         self.value = nn.Sequential(*create_mlp(state_dim + embedding_dim, 1, [128, 128], nn.Tanh))
 
     def forward(self, features):
         state = features[:, :self.state_dim]
-        xrefs = features[:, self.state_dim:-1]
-        length = features[:, -1:] / self.episode_steps
-        summary = self.xref_encoder(torch.cat((xrefs, length), dim=-1)) * (length > 0)
+        summary = self.xref_encoder(features[:, self.state_dim:])
         return self.value(torch.cat((state, summary), dim=-1))
 
 
-class CriticStateNetwork(nn.Sequential):
+class CriticNetwork(nn.Sequential):
     def __init__(self, state_dim):
         super().__init__(*create_mlp(state_dim, 1, [128, 128], nn.Tanh))
 
 
 class ContractionActorCritic(MultiInputActorCriticPolicy):
-    def __init__(self, *args, critic="mlp", **kwargs):
-        critics = {"gru": CriticGruNetwork, "mlp": CriticMlpNetwork, "state": CriticStateNetwork}
+    def __init__(self, *args, critic="state", **kwargs):
+        critics = {"gru": CriticGruNetwork, "mlp": CriticMlpNetwork, "state": CriticNetwork}
         self.critic_class = critics[critic]
         kwargs["share_features_extractor"] = False
         super().__init__(*args, **kwargs)
@@ -118,26 +146,24 @@ class ContractionActorCritic(MultiInputActorCriticPolicy):
         :param lr_schedule: Learning rate schedule
             lr_schedule(1) is the initial learning rate
         """
-        obs_items = list(self.observation_space.spaces.items())
-        if [key for key, _ in obs_items[-2:]] != ["future_xrefs", "future_xref_length"]:
-            raise ValueError("ContractionActorCritic requires future_xrefs and future_xref_length as the last observation fields")
-        actor_space = Dict(obs_items[:-2])
-        uses_future = self.critic_class is not CriticStateNetwork
-        critic_items = obs_items if uses_future else obs_items[:-2]
-        critic_space = Dict([(key, space) for key, space in critic_items if key != "uref"])
-        self.features_extractor = self.pi_features_extractor = CombinedExtractor(actor_space)
+        uses_future = self.critic_class is not CriticNetwork
+        spaces = self.observation_space.spaces
+        critic_keys = ("x", "xref", "xi", "future_xrefs") if uses_future else ("x", "xref", "xi")
+        critic_space = Dict([(key, spaces[key]) for key in critic_keys if key in spaces])
+        self.features_extractor = self.pi_features_extractor = ContractionExtractor(self.observation_space)
         self.vf_features_extractor = CombinedExtractor(critic_space)
         self.features_dim = self.pi_features_extractor.features_dim
         self.net_arch = []
         super()._build(lr_schedule)
 
         # self.log_std for stochasticity is implemented within sb3
-        self.action_net = ActorNetwork(actor_space, self.action_space)
-        state_dim = self.action_net.state_dim
+        self.action_net = ActorNetwork(self.pi_features_extractor, self.action_space)
+        state_dim = self.vf_features_extractor.features_dim
         if uses_future:
+            state_dim -= flatdim(critic_space["future_xrefs"])
             self.value_net = self.critic_class(state_dim, critic_space["future_xrefs"].shape)
         else:
-            self.value_net = CriticStateNetwork(state_dim)
+            self.value_net = self.critic_class(state_dim)
         if self.ortho_init:
             self.action_net.apply(partial(self.init_weights, gain=0.01))
             self.value_net.apply(partial(self.init_weights, gain=1))

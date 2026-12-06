@@ -8,6 +8,7 @@ from contractionRL.dynamics.models import DynamicsModelEnsemble
 
 
 class TrackingEnv(gym.Env):
+    dynamics_pos_indices = None
     reference_harmonics = 5
     reference_excitation = 1.0
     include_reference_trim = False
@@ -16,15 +17,15 @@ class TrackingEnv(gym.Env):
     def __init__(self, terminate_on_failure=True):
         self.terminate_on_failure = terminate_on_failure
 
-        # Define x space
-        self.raw_x_dim = len(self.x_bounds[0])
-
-        self.x_dim = self.raw_x_dim + len(self.angle_indices)
-        self._non_pos_indices = [i for i in range(self.x_dim) if i not in self.pos_indices]
-        self.x_space = gym.spaces.Box(-np.inf, np.inf, shape=(len(self._non_pos_indices),), dtype=np.float32)
-
-        # Define xref space
-        self.xref_space = gym.spaces.Box(-np.inf, np.inf, shape=self.x_space.shape, dtype=np.float32)
+        # Define x and xref spaces
+        self.x_dim = len(self.x_bounds[0])
+        self._obs_indices = {
+            key: np.asarray(indices, dtype=np.int64)
+            for key, indices in (("pos_indices", self.pos_indices), ("angle_indices", self.angle_indices))
+            if len(indices)
+        }
+        self.x_space = gym.spaces.Box(-np.inf, np.inf, shape=(self.x_dim,), dtype=np.float64)
+        self.xref_space = gym.spaces.Box(-np.inf, np.inf, shape=self.x_space.shape, dtype=np.float64)
 
         # Define xi space
         uref_low, uref_high = np.asarray(self.uref_bounds, dtype=np.float32)
@@ -45,26 +46,27 @@ class TrackingEnv(gym.Env):
         self.action_space = self.u_space
 
         self.observation_space = self.obs_space = gym.spaces.Dict({
-            "rel_pos": gym.spaces.Box(-np.inf, np.inf, shape=(len(self.pos_indices),), dtype=np.float32),
-            "x_remainder": self.x_space,
-            "xref_remainder": self.xref_space,
+            "x": self.x_space,
+            "xref": self.xref_space,
             "uref": gym.spaces.Box(u_low, u_high),
+            **{
+                key: gym.spaces.Box(0, self.x_dim - 1, shape=indices.shape, dtype=indices.dtype)
+                for key, indices in self._obs_indices.items()
+            },
             **({"xi": self.xi_space} if xi_dim else {}),
         })
+
         # Define episode length
         self.episode_steps = round(self.duration / self.dt)
         self.obs_space["future_xrefs"] = gym.spaces.Box(
-            -np.inf, np.inf, shape=(self.episode_steps, self.x_dim), dtype=np.float32,
-        )
-        self.obs_space["future_xref_length"] = gym.spaces.Box(
-            0, self.episode_steps, shape=(1,), dtype=np.float32,
+            -np.inf, np.inf, shape=(self.episode_steps, self.x_dim), dtype=np.float64,
         )
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
         episode = self._draw_episode()
-        self.x, self.xref, self.uref, self.xi = episode["x_0"], episode["xref"], episode["uref"], episode["xi"]
-        self.raw_x, self.raw_xref = episode["raw_x_0"], episode["raw_xref"]
+        self.uref, self.xi = episode["uref"], episode["xi"]
+        self.x, self.xref = episode["x_0"], episode["xref"]
 
         self._step = 0
         self._sample_gust()
@@ -80,12 +82,12 @@ class TrackingEnv(gym.Env):
             self._sample_gust()
 
         # for eval_env, learned_dynamics = true_dynamics
-        derivative = self.learned_dynamics(self.raw_x, u) + self._gust
-        next_raw_x = self.integrate(self.raw_x, derivative)
-        finite = np.isfinite(derivative).all() and np.isfinite(next_raw_x).all()
-        terminated = bool(not finite or (self.terminate_on_failure and self.failed(next_raw_x)))
+        derivative = self.learned_dynamics(self.x, u) + self._gust
+        next_x = self.integrate(self.x, derivative)
+        finite = np.isfinite(derivative).all() and np.isfinite(next_x).all()
+        terminated = bool(not finite or (self.terminate_on_failure and self.failed(next_x)))
         if finite:
-            self.raw_x = self.project(next_raw_x)
+            self.x = self.project(next_x)
         self._step += 1
         self._gust_steps -= 1
 
@@ -95,30 +97,31 @@ class TrackingEnv(gym.Env):
         self._normalized_tracking_error = self._tracking_error / (self._init_tracking_error + 1e-8)
         return self._observe(), reward, terminated, self._step == self.episode_steps, self._info()
 
-    def initial_raw_pair(self):
+    def initial_pair(self):
         # Sample a reference trajectory and an initial agent state
         xref_0 = self.np_random.uniform(*self.xref_bounds)
         error = self.np_random.uniform(*self.error_bounds)
         return xref_0, xref_0 + error
 
     def _draw_episode(self):
-        def _rollout_reference(self, raw_xref_0, weights):
+        def _rollout_reference(self, xref_0, weights):
             uref_low, uref_high = np.asarray(self.uref_bounds, dtype=np.float32)
 
             # Generate ref traj using sinusoidal uref
-            time = np.arange(self.episode_steps) * self.dt
-            harmonics = np.sin(2.0 * np.pi / self.duration * np.outer(time, np.arange(1, len(weights) + 1)))
+            reference_steps = 2 * self.episode_steps
+            time = np.arange(reference_steps) * self.dt
+            harmonics = np.sin(2.0 * np.pi / (2 * self.duration) * np.outer(time, np.arange(1, len(weights) + 1)))
             # here, reference_trim allows stable start of the ref traj of neural lander
-            trim = self.reference_trim(raw_xref_0)
+            trim = self.reference_trim(xref_0)
             excitations = harmonics @ weights + trim
 
-            raw_xref = np.empty((self.episode_steps + 1, raw_xref_0.size))
-            uref = np.empty((self.episode_steps, self.u_dim))
-            raw_xref[0] = raw_xref_0
+            xref = np.empty((reference_steps + 1, xref_0.size))
+            uref = np.empty((reference_steps, self.u_dim))
+            xref[0] = xref_0
             for i, excitation in enumerate(excitations):
-                uref[i] = np.clip(self.reference_control(raw_xref[i], excitation), uref_low, uref_high)
-                raw_xref[i + 1] = self.integrate(raw_xref[i], self.true_dynamics(raw_xref[i], uref[i]))
-            return raw_xref, uref, trim
+                uref[i] = np.clip(self.reference_control(xref[i], excitation), uref_low, uref_high)
+                xref[i + 1] = self.integrate(xref[i], self.true_dynamics(xref[i], uref[i]))
+            return xref, uref, trim
 
         def _validate_reference(xref):
             x_low, x_high = self.x_bounds
@@ -129,40 +132,35 @@ class TrackingEnv(gym.Env):
 
         # Try 64 times to sample a valid reference trajectory inside the tracking domain
         for _ in range(64):
-            raw_xref_0, raw_x_0 = self.initial_raw_pair()
+            xref_0, x_0 = self.initial_pair()
 
             weights = self.np_random.standard_normal((self.reference_harmonics, self.u_dim))
             weights *= self.reference_excitation / np.linalg.norm(weights, axis=0)
-            raw_xref, uref, trim = _rollout_reference(self, raw_xref_0, weights)
+            xref, uref, trim = _rollout_reference(self, xref_0, weights)
 
             # check the ref traj is valid, if not try again
-            if not _validate_reference(raw_xref):
+            if not _validate_reference(xref):
                 continue
-
-            # embed xref and x_0 to improve optimization
-            xref = self._embed(raw_xref).astype(np.float32)
-            x_0 = self._embed(raw_x_0).astype(np.float32)
 
             # Since the reference trajectory is valid, find its context.
             xi = weights[:, self._harmonic_uref].ravel()
             if self.include_reference_trim:
                 xi = np.concatenate((xi, np.asarray(trim)[self._active_uref]))
-            return {"x_0": x_0, "xref": xref, "uref": uref, "xi": xi, "raw_xref": raw_xref, "raw_xref_0": raw_xref_0, "raw_x_0": raw_x_0}
+            return {"uref": uref, "xi": xi, "xref": xref, "x_0": x_0}
 
         raise RuntimeError("Could not sample a reference trajectory inside the tracking domain")
 
-    def _embed(self, state):
-        # Embed each angle in the state on its unit circle to improve optimization.
+    def encode_dynamics_state(self, state):
         coordinates = []
-        for index, value in enumerate(np.moveaxis(state, -1, 0)):
-            if index in self.angle_indices:
+        for i, value in enumerate(np.moveaxis(state, -1, 0)):
+            if i in self.angle_indices:
                 coordinates.extend((np.cos(value), np.sin(value)))
-            else:
+            elif i not in self.pos_indices:
                 coordinates.append(value)
-        return np.stack(coordinates, axis=-1)
+        return np.stack(coordinates, axis=-1) if coordinates else state[..., :0]
 
-    def _learned_f_and_B(self, raw_x, u):
-        model_input = self._embed(raw_x)[..., self._non_pos_indices].astype(np.float32)
+    def _learned_f_and_B(self, x, u):
+        model_input = self.encode_dynamics_state(x).astype(np.float32)
         with torch.no_grad():
             if isinstance(self.model, DynamicsModelEnsemble):
                 f, B = self.model.predict_members(torch.as_tensor(model_input, dtype=torch.float32))
@@ -171,15 +169,14 @@ class TrackingEnv(gym.Env):
                 f, B = self.model(model_input, u)
         return np.asarray(f), np.asarray(B)
 
-    def integrate(self, raw_x, x_dot):
-        # check given x is raw_x, not embedded x
-        assert raw_x.shape[-1] == self.raw_x_dim, "Given x is not raw_x, but embedded x. Please provide raw_x."
+    def integrate(self, x, x_dot):
+        assert x.shape[-1] == self.x_dim, "Integration requires a physical state."
 
-        # Euler in physical coordinates advances each embedded angle on its unit circle.
-        next_raw_x = raw_x + self.dt * x_dot
+        # Wrap physical angles after the Euler step.
+        next_x = x + self.dt * x_dot
         angles = list(self.angle_indices)
-        next_raw_x[angles] = (next_raw_x[angles] + np.pi) % (2.0 * np.pi) - np.pi
-        return next_raw_x
+        next_x[angles] = (next_x[angles] + np.pi) % (2.0 * np.pi) - np.pi
+        return next_x
 
     def failed(self, state):
         # Check if the state is outside the tracking domain.
@@ -205,17 +202,11 @@ class TrackingEnv(gym.Env):
         self._gust_steps = min(int(1.0 / self.dt), max(1, hold_steps))
 
     def _observe(self):
-        self.x = self._embed(self.raw_x).astype(np.float32)
-        pos = list(self.pos_indices)
-        rel_pos = self.raw_x[pos] - self.raw_xref[self._step, pos]
-        # The terminal state has no outgoing reference control.
-        uref_step = min(self._step, len(self.uref) - 1)
-
         observation = {
-            "rel_pos": rel_pos.astype(np.float32),
-            "x_remainder": self.x[self._non_pos_indices],
-            "xref_remainder": self.xref[self._step, self._non_pos_indices],
-            "uref": self.uref[uref_step].astype(np.float32),
+            "x": self.x.copy(),
+            "xref": self.xref[self._step].copy(),
+            "uref": self.uref[self._step].astype(np.float32),
+            **{key: indices.copy() for key, indices in self._obs_indices.items()},
         }
         if self.xi.size:
             xi = self.xi
@@ -224,14 +215,11 @@ class TrackingEnv(gym.Env):
             observation["xi"] = xi.astype(np.float32)
 
         start = self._step + 1
-        xrefs = self.xref[start:]
-        observation["future_xrefs"] = np.pad(xrefs, ((0, self._step), (0, 0)))
-        observation["future_xrefs"][:len(xrefs), pos] = self.raw_xref[start:, pos] - self.raw_x[pos]
-        observation["future_xref_length"] = np.array([len(xrefs)], dtype=np.float32)
+        observation["future_xrefs"] = self.xref[start:start + self.episode_steps].copy()
         return observation
 
     def _squared_tracking_error(self):
-        error = self.raw_x - self.raw_xref[self._step]
+        error = self.x - self.xref[self._step]
         angles = list(self.angle_indices)
         error[angles] = (error[angles] + np.pi) % (2.0 * np.pi) - np.pi
         return float(np.square(error).sum())
@@ -241,5 +229,3 @@ class TrackingEnv(gym.Env):
             "tracking_error": self._tracking_error,
             "normalized_tracking_error": self._normalized_tracking_error,
         }
-
-    
