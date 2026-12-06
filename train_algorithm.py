@@ -64,7 +64,7 @@ def main():
     freq = max(args.num_timesteps // (10 * train_env.num_envs), 1)
     callbacks = [
         CheckpointCallback(save_freq=freq, save_path=str(log_dir / "checkpoints"), name_prefix="ppo"),
-        EvalCallback(eval_env, eval_freq=freq, log_path=str(log_dir), best_model_save_path=str(log_dir)),
+        EvalCallback(eval_env, eval_freq=freq, deterministic=False, log_path=str(log_dir), best_model_save_path=str(log_dir)),
     ]
     model = PPO(
         env=train_env, seed=args.seed, device="cpu", verbose=1,

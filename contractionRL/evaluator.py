@@ -11,7 +11,7 @@ def _rollout_policy(model, eval_env):
 
     obs = eval_env.reset()
     for step in range(episode_steps):
-        actions, _ = model.predict(obs)
+        actions, _ = model.predict(obs, deterministic=False)
         obs, rewards, _, infos = eval_env.step(actions)
         returns += rewards
         normalized_tracking_errors[:, step] = dt * np.asarray([info["normalized_tracking_error"] for info in infos])
