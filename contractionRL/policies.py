@@ -18,8 +18,10 @@ class ContractionExtractor(BaseFeaturesExtractor):
         # gym env just has pos state and angle state as just auxiliary
         pos_dim = flatdim(observation_space["pos_indices"]) if "pos_indices" in observation_space.spaces else 0
         angle_dim = flatdim(observation_space["angle_indices"]) if "angle_indices" in observation_space.spaces else 0
+        self.remainder_dim = x_dim - pos_dim + angle_dim
+        self.state_sizes = (pos_dim, self.remainder_dim, self.remainder_dim, xi_dim)
 
-        features_dim = 2*x_dim - pos_dim + 2*angle_dim + u_dim + xi_dim
+        features_dim = pos_dim + 2 * self.remainder_dim + u_dim + xi_dim
 
         # run base extractor
         super().__init__(observation_space, features_dim)
