@@ -93,51 +93,13 @@ class ActorNetwork(nn.Module):
         residual_mean = (theta1.unflatten(-1, (m, n)) @ hidden).squeeze(-1)
         return uref + self.alpha * residual_mean
 
-
-class CriticGruNetwork(nn.Module):
-    def __init__(self, state_dim, reference_shape):
-        super().__init__()
-        self.state_dim = state_dim
-        self.reference_shape = reference_shape
-        x_dim = reference_shape[-1]
-        self.gru = nn.GRU(x_dim, 3 * x_dim, num_layers=3, batch_first=True)
-        self.value = nn.Sequential(*create_mlp(state_dim + 3 * x_dim, 1, [128, 128], nn.Tanh))
-
-    def forward(self, features):
-        state = features[:, :self.state_dim]
-        xrefs = features[:, self.state_dim:].unflatten(-1, self.reference_shape)
-        # Process the nearest reference last.
-        _, hidden = self.gru(xrefs.flip(1))
-        return self.value(torch.cat((state, hidden[-1]), dim=-1))
-
-
-class CriticMlpNetwork(nn.Module):
-    def __init__(self, state_dim, reference_shape):
-        super().__init__()
-        self.state_dim = state_dim
-        embedding_dim = state_dim
-        steps, x_dim = reference_shape
-
-        self.xref_encoder = nn.Sequential(*create_mlp(
-            steps * x_dim, embedding_dim, [256, 256, 256, 256], nn.Tanh,
-        ))
-        self.value = nn.Sequential(*create_mlp(state_dim + embedding_dim, 1, [128, 128], nn.Tanh))
-
-    def forward(self, features):
-        state = features[:, :self.state_dim]
-        summary = self.xref_encoder(features[:, self.state_dim:])
-        return self.value(torch.cat((state, summary), dim=-1))
-
-
 class CriticNetwork(nn.Sequential):
     def __init__(self, state_dim):
         super().__init__(*create_mlp(state_dim, 1, [128, 128], nn.Tanh))
 
 
 class ContractionActorCritic(MultiInputActorCriticPolicy):
-    def __init__(self, *args, critic="state", **kwargs):
-        critics = {"gru": CriticGruNetwork, "mlp": CriticMlpNetwork, "state": CriticNetwork}
-        self.critic_class = critics[critic]
+    def __init__(self, *args, **kwargs):
         kwargs["share_features_extractor"] = False
         super().__init__(*args, **kwargs)
 
@@ -148,10 +110,10 @@ class ContractionActorCritic(MultiInputActorCriticPolicy):
         :param lr_schedule: Learning rate schedule
             lr_schedule(1) is the initial learning rate
         """
-        uses_future = self.critic_class is not CriticNetwork
-        spaces = self.observation_space.spaces
-        critic_keys = ("x", "xref", "xi", "future_xrefs") if uses_future else ("x", "xref", "xi")
-        critic_space = Dict([(key, spaces[key]) for key in critic_keys if key in spaces])
+        critic_space = Dict([
+            (key, self.observation_space[key])
+            for key in ("x", "xref", "xi") if key in self.observation_space.spaces
+        ])
         self.features_extractor = self.pi_features_extractor = ContractionExtractor(self.observation_space)
         self.vf_features_extractor = CombinedExtractor(critic_space)
         self.features_dim = self.pi_features_extractor.features_dim
@@ -160,12 +122,7 @@ class ContractionActorCritic(MultiInputActorCriticPolicy):
 
         # self.log_std for stochasticity is implemented within sb3
         self.action_net = ActorNetwork(self.pi_features_extractor, self.action_space)
-        state_dim = self.vf_features_extractor.features_dim
-        if uses_future:
-            state_dim -= flatdim(critic_space["future_xrefs"])
-            self.value_net = self.critic_class(state_dim, critic_space["future_xrefs"].shape)
-        else:
-            self.value_net = self.critic_class(state_dim)
+        self.value_net = CriticNetwork(self.vf_features_extractor.features_dim)
         if self.ortho_init:
             self.action_net.apply(partial(self.init_weights, gain=0.01))
             self.value_net.apply(partial(self.init_weights, gain=1))
