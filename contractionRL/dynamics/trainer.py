@@ -50,6 +50,41 @@ def collect_reference_trajectories(eval_env, num_samples: int) -> dict[str, np.n
     return {key: np.concatenate(chunks, axis=0) for key, chunks in samples.items()}
 
 
+def _collect_noisy_trajectories(eval_env, num_samples):
+    u_low, u_high = np.asarray(eval_env.get_attr("u_bounds", indices=0)[0])
+    episode_steps = eval_env.get_attr("episode_steps", indices=0)[0]
+    samples = []
+    while len(samples) < num_samples:
+        eval_env.reset()
+        for index, (xref, uref) in enumerate(zip(eval_env.get_attr("xref"), eval_env.get_attr("uref"))):
+            x = xref[0]
+            rollout = []
+            for step, uref_t in enumerate(uref[:episode_steps], start=1):
+                u = uref_t
+                if step % 5 == 0:
+                    tau = np.minimum(uref_t - u_low, u_high - uref_t) / 3
+                    u = np.clip(uref_t + np.random.normal(scale=tau), u_low, u_high)
+
+                x_dot = eval_env.env_method("true_dynamics", x, u, indices=index)[0]
+                next_x = eval_env.env_method("integrate", x, x_dot, indices=index)[0]
+                if not np.isfinite(x_dot).all() or not np.isfinite(next_x).all():
+                    break
+                rollout.append((x, u, x_dot))
+                if eval_env.env_method("failed", next_x, indices=index)[0]:
+                    break
+                x = next_x
+
+            if not rollout:
+                raise RuntimeError("No finite samples in noisy reference rollout")
+            # Keep the final transition when trimming to the sample budget.
+            samples.extend(rollout[-(num_samples - len(samples)):])
+            if len(samples) == num_samples:
+                break
+
+    x, u, x_dot = zip(*samples)
+    return {"x": np.stack(x), "u": np.stack(u), "x_dot": np.stack(x_dot)}
+
+
 def train_dynamics_model(
     eval_env,
     num_samples: int,
@@ -62,7 +97,7 @@ def train_dynamics_model(
     """Fit each ensemble member and save the best validation checkpoint."""
 
     # prepare training and validation data
-    data = collect_reference_trajectories(eval_env, num_samples)
+    data = _collect_noisy_trajectories(eval_env, num_samples)
     data["x"] = eval_env.env_method("encode_dynamics_state", data["x"], indices=0)[0]
     x, u, x_dot = (torch.as_tensor(data[key], dtype=torch.float32) for key in ("x", "u", "x_dot"))
 
