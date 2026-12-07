@@ -46,12 +46,12 @@ class CVSTEMLQR(BaseAlgorithm):
         plant = self.env.get_attr("unwrapped", indices=0)[0]
 
         # SDP domain (same as we used for dynamics training)
-        self.x = self.env.train_x
+        train_x, val_x = self.env.train_x, self.env.val_x
+        self.train_size = len(train_x)
+        self.x = np.concatenate((train_x, val_x))
 
-        # solve SDP to get targets for training ncm
-        x = np.asarray(self.x)
         # SDP and define M lower and upper bounds for training ncm
-        self.M_hat = synthesize_metrics(plant, x, rate=rate)
+        self.M_hat = synthesize_metrics(plant, self.x, rate=rate)
         eigenvalues = np.linalg.eigvalsh(self.M_hat)
         self.metric_bounds = (0.95 * float(eigenvalues.min()), 1.05 * float(eigenvalues.max()))
 
@@ -72,17 +72,17 @@ class CVSTEMLQR(BaseAlgorithm):
             self.observation_space, self.action_space, self.env_class, dynamics_model, self.metric_bounds,
         ).to(self.device)
 
-    def learn(self, n_epochs, callback=None, reset_num_timesteps=True):
+    def learn(self, n_epochs, callback=None):
         x = torch.as_tensor(self.x, dtype=torch.float32, device=self.device)
         M_hat = torch.as_tensor(self.M_hat, dtype=x.dtype, device=self.device)
-        split = int(0.8 * len(x))
-        if split == 0:
-            raise ValueError("NCM fitting and validation require at least two samples")
+        split = getattr(self, "train_size", 0)
+        if not 0 < split < len(x):
+            raise ValueError("NCM fitting requires the original dynamics training and validation splits")
         train_x, val_x = x[:split], x[split:]
         train_M_hat, val_M_hat = M_hat[:split], M_hat[split:]
 
         # what is this
-        n_epochs, callback = self._setup_learn(n_epochs, callback, reset_num_timesteps, "CVSTEMLQR")
+        n_epochs, callback = self._setup_learn(n_epochs, callback, "CVSTEMLQR")
         callback.on_training_start(locals(), globals())
 
         metric = self.policy.metric
@@ -94,7 +94,7 @@ class CVSTEMLQR(BaseAlgorithm):
         for epoch in range(n_epochs):
             metric.train()
             optimizer.zero_grad()
-            loss = (metric(train_x) - train_M_hat).square().mean()
+            loss = torch.linalg.matrix_norm(metric(train_x) - train_M_hat, ord="fro").mean()
             loss.backward()
             optimizer.step()
 

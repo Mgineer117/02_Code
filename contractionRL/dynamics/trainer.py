@@ -175,7 +175,8 @@ def train_dynamics_model(
     with TemporaryDirectory(dir=save_path.parent) as directory:
         checkpoint = Path(directory) / save_path.name
         raw_train_x = torch.from_numpy(raw_x[:len(train_x)].copy())
-        torch.save({"weights": best_model_state_dict, "train_x": raw_train_x}, checkpoint)
+        raw_val_x = torch.from_numpy(raw_x[len(train_x):].copy())
+        torch.save({"weights": best_model_state_dict, "train_x": raw_train_x, "val_x": raw_val_x}, checkpoint)
         checkpoint.replace(save_path)
     print(f"Saved dynamics weights to {save_path}")
 

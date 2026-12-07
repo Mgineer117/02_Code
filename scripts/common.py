@@ -45,4 +45,5 @@ def call_train_env(eval_env, args):
     dynamics_model = call_dynamics_model(eval_env, args, checkpoint=checkpoint)
     train_env = make_vec_env(LEARNED_ENVS[args.task], n_envs=args.num_envs, seed=args.seed, env_kwargs={"model": dynamics_model, "terminate_on_failure": True})
     train_env.train_x = checkpoint.get("train_x")
+    train_env.val_x = checkpoint.get("val_x")
     return train_env
