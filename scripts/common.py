@@ -7,6 +7,9 @@ from contractionRL.dynamics.models import DynamicsModelEnsemble
 from envs import ENVS, LEARNED_ENVS
 
 
+ROOT = Path(__file__).resolve().parents[1]
+
+
 def config_check(parser, args):
     # list params to check
     num_timesteps = getattr(args, "num_timesteps", None)
@@ -21,17 +24,25 @@ def call_eval_env(args):
     eval_env = make_vec_env(ENVS[args.task], n_envs=args.num_envs, seed=args.seed, env_kwargs={"terminate_on_failure": False})
     return eval_env
 
-def call_train_env(eval_env, args):
-    # call dynamics model for each seed (will be pretrained ok?)
-    dynamics_model_path = Path(__file__).resolve().parents[1] / "envs" / "assets" / args.task / f"{args.seed}.pth"
-    weights = torch.load(dynamics_model_path, map_location="cpu", weights_only=True)
+def call_dynamics_checkpoint(args):
+    path = ROOT / "envs" / "assets" / args.task / f"{args.seed}.pth"
+    return torch.load(path, map_location="cpu", weights_only=True)
+
+def call_dynamics_model(eval_env, args, *, checkpoint=None):
+    if checkpoint is None:
+        checkpoint = call_dynamics_checkpoint(args)
+    weights = checkpoint.get("weights", checkpoint)
     dynamics_model = DynamicsModelEnsemble(
         x_dim=eval_env.get_attr("x_dim")[0],
         x_embed_dim=weights["models.0.f_fc1.weight"].shape[1],
         u_dim=eval_env.get_attr("u_dim")[0],
     )
     dynamics_model.load_state_dict(weights)
-    dynamics_model.eval()
+    return dynamics_model.eval()
 
+def call_train_env(eval_env, args):
+    checkpoint = call_dynamics_checkpoint(args)
+    dynamics_model = call_dynamics_model(eval_env, args, checkpoint=checkpoint)
     train_env = make_vec_env(LEARNED_ENVS[args.task], n_envs=args.num_envs, seed=args.seed, env_kwargs={"model": dynamics_model, "terminate_on_failure": True})
+    train_env.train_x = checkpoint.get("train_x")
     return train_env
