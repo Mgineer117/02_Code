@@ -10,7 +10,7 @@ from .tracking import TrackingEnv
 
 class CarEnv(TrackingEnv):
     # x: [px, py, yaw, speed]
-    x_bounds = ((-15.0, -15.0, -np.pi, 1.0), (15.0, 15.0, np.pi, 2.0))
+    x_bounds = ((-20.0, -20.0, -np.pi, 1.0), (20.0, 20.0, np.pi, 2.0))
     xref_bounds = ((-3.0, -3.0, -(1/3)*np.pi, 4/3), (3.0, 3.0, (1/3)*np.pi, 5/3))
     error_bounds = ((-2.0, -2.0, -(1/3)*np.pi, -1/3), (2.0, 2.0, (1/3)*np.pi, 1/3))
     

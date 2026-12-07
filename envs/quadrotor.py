@@ -23,8 +23,8 @@ class QuadrotorEnv(TrackingEnv):
         (10.0, 10.0, 20.0, 0.25, 0.25, 0.125, 1.325 * GRAVITY, MAX_TILT / 3, MAX_TILT / 3, MAX_TILT / 3),
     )
     error_bounds = (
-        (-5.0, -5.0, -5.0, -0.125, -0.125, -0.125, -0.3 * GRAVITY, -MAX_TILT / 3, -MAX_TILT / 3, -MAX_TILT / 3),
-        (5.0, 5.0, 5.0, 0.125, 0.125, 0.125, 0.3 * GRAVITY, MAX_TILT / 3, MAX_TILT / 3, MAX_TILT / 3),
+        (-5.0, -5.0, -5.0, -0.125, -0.125, -0.125, -0.2 * GRAVITY, -MAX_TILT / 3, -MAX_TILT / 3, -MAX_TILT / 3),
+        (5.0, 5.0, 5.0, 0.125, 0.125, 0.125, 0.2 * GRAVITY, MAX_TILT / 3, MAX_TILT / 3, MAX_TILT / 3),
     )
     
 
