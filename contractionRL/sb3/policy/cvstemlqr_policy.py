@@ -7,6 +7,7 @@ import torch
 from gymnasium.spaces import Box
 from stable_baselines3.common.base_class import BaseAlgorithm
 from stable_baselines3.common.policies import BasePolicy
+from tqdm import tqdm
 
 from contractionRL.dynamics.models import DynamicsModelEnsemble
 from contractionRL.ncm.models import NeuralContractionMetric
@@ -89,7 +90,7 @@ class CVSTEMLQR(BaseAlgorithm):
         patience_counter = 0
         best_val_loss = float("inf")
         best_metric_weights = deepcopy(metric.state_dict())
-        for epoch in range(n_epochs):
+        for epoch in tqdm(range(n_epochs), desc="NCM training", unit="epoch"):
             metric.train()
             optimizer.zero_grad()
             loss = torch.linalg.matrix_norm(metric(train_x) - train_M_hat, ord="fro").mean()
@@ -109,9 +110,10 @@ class CVSTEMLQR(BaseAlgorithm):
             if epoch % 10 == 0 or epoch == n_epochs - 1 or patience_counter == patience:
                 self.logger.record("train/metric_loss", loss.item())
                 self.logger.record("train/val_metric_loss", val_loss)
-                self.logger.dump(step=epoch)
+                with tqdm.external_write_mode():
+                    self.logger.dump(step=epoch)
             if patience_counter == patience:
-                print("Early stopping triggered.")
+                tqdm.write("Early stopping triggered.")
                 break
 
         metric.load_state_dict(best_metric_weights)

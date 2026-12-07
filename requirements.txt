@@ -7,3 +7,4 @@ numpy==2.5.5
 stable-baselines3==2.9.2
 tensorboard==2.22.0
 torch==2.15.0
+tqdm==4.70.1

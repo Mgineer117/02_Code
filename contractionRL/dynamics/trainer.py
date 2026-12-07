@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import torch
 from torch.utils.data import DataLoader, TensorDataset
+from tqdm import tqdm
 
 from .models import DynamicsModelEnsemble
 
@@ -127,7 +128,7 @@ def train_dynamics_model(
     patience = 50
     patience_counter = 0
     best_val_loss = float("inf")
-    for epoch in range(num_epochs):
+    for epoch in tqdm(range(num_epochs), desc=f"{env_name} dynamics training", unit="epoch"):
         val_loss_history = []
         for embed_x_batch, u_batch, x_dot_batch in train_batches:
             f, B = dynamics_model.predict_members(embed_x_batch)
@@ -156,7 +157,7 @@ def train_dynamics_model(
             test_loss = (prediction_test - test_x_dot).square().sum(dim=-1).mean()
 
         if epoch % 10 == 0 or epoch == num_epochs - 1:
-            print(f"Epochs: {epoch}, Train Loss: {loss.item():.6f}, Validation Loss: {val_loss.item():.6f}, Test Loss: {test_loss.item():.6f}")
+            tqdm.write(f"Epochs: {epoch}, Train Loss: {loss.item():.6f}, Validation Loss: {val_loss.item():.6f}, Test Loss: {test_loss.item():.6f}")
 
         if val_loss < best_val_loss:
             best_val_loss = val_loss
@@ -165,7 +166,7 @@ def train_dynamics_model(
         else:
             patience_counter += 1
             if patience_counter >= patience:
-                print("Early stopping triggered.")
+                tqdm.write("Early stopping triggered.")
                 break
 
     seed = eval_env.get_attr("np_random_seed", indices=0)[0]
