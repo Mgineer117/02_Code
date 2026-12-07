@@ -46,9 +46,9 @@ class CVSTEMLQR(BaseAlgorithm):
         plant = self.env.get_attr("unwrapped", indices=0)[0]
 
         # SDP domain (same as we used for dynamics training)
-        train_x, val_x = self.env.train_x, self.env.val_x
-        self.train_size = len(train_x)
-        self.x = np.concatenate((train_x, val_x))
+        self.train_x, self.val_x = self.env.train_x, self.env.val_x
+        self.train_size, self.val_size = len(self.train_x), len(self.val_x)
+        self.x = np.concatenate((self.train_x, self.val_x))
 
         # SDP and define M lower and upper bounds for training ncm
         self.M_hat = synthesize_metrics(plant, self.x, rate=rate)
@@ -73,13 +73,11 @@ class CVSTEMLQR(BaseAlgorithm):
         ).to(self.device)
 
     def learn(self, n_epochs, callback=None):
-        x = torch.as_tensor(self.x, dtype=torch.float32, device=self.device)
-        M_hat = torch.as_tensor(self.M_hat, dtype=x.dtype, device=self.device)
-        split = getattr(self, "train_size", 0)
-        if not 0 < split < len(x):
-            raise ValueError("NCM fitting requires the original dynamics training and validation splits")
-        train_x, val_x = x[:split], x[split:]
-        train_M_hat, val_M_hat = M_hat[:split], M_hat[split:]
+        train_x = torch.as_tensor(self.train_x, dtype=torch.float32, device=self.device)
+        val_x = torch.as_tensor(self.val_x, dtype=torch.float32, device=self.device)
+
+        M_hat = torch.as_tensor(self.M_hat, dtype=train_x.dtype, device=self.device)
+        train_M_hat, val_M_hat = M_hat[:self.train_size], M_hat[self.train_size:]
 
         # what is this
         n_epochs, callback = self._setup_learn(n_epochs, callback, "CVSTEMLQR")

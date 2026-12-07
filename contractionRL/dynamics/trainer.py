@@ -98,13 +98,13 @@ def train_dynamics_model(
 
     # prepare training and validation data
     data = _collect_noisy_trajectories(eval_env, num_samples)
-    raw_x = data["x"]
-    data["x"] = eval_env.env_method("encode_x", raw_x, indices=0)[0]
-    x, u, x_dot = (torch.as_tensor(data[key], dtype=torch.float32) for key in ("x", "u", "x_dot"))
+    x = data["x"]
+    embed_x = torch.as_tensor(eval_env.env_method("encode_x", x, indices=0)[0], dtype=torch.float32)
+    u, x_dot = (torch.as_tensor(data[key], dtype=torch.float32) for key in ("u", "x_dot"))
 
     split_ratio = 0.8
-    train_x, train_u, train_x_dot = (tensor[: int(split_ratio * len(tensor))] for tensor in (x, u, x_dot))
-    val_x, val_u, val_x_dot = (tensor[int(split_ratio * len(tensor)) :] for tensor in (x, u, x_dot))
+    train_embed_x, train_u, train_x_dot = (tensor[: int(split_ratio * len(tensor))] for tensor in (embed_x, u, x_dot))
+    val_embed_x, val_u, val_x_dot = (tensor[int(split_ratio * len(tensor)) :] for tensor in (embed_x, u, x_dot))
 
     # prepare a test set for evaluation
     x_bounds = eval_env.get_attr("x_bounds", indices=0)[0]
@@ -112,16 +112,16 @@ def train_dynamics_model(
     test_x = np.random.uniform(*x_bounds, size=(num_samples, x_dot.shape[1]))
     test_u = np.random.uniform(*u_bounds, size=(num_samples, u.shape[1]))
     test_x_dot, _ = eval_env.env_method("true_dynamics", test_x, test_u, indices=0)[0]
-    test_features = eval_env.env_method("encode_x", test_x, indices=0)[0]
-    test_features, test_u, test_x_dot = (
-        torch.as_tensor(values, dtype=torch.float32) for values in (test_features, test_u, test_x_dot)
+    test_embed_x = eval_env.env_method("encode_x", test_x, indices=0)[0]
+    test_embed_x, test_u, test_x_dot = (
+        torch.as_tensor(values, dtype=torch.float32) for values in (test_embed_x, test_u, test_x_dot)
     )
 
     # prepare a model
-    dynamics_model = DynamicsModelEnsemble(x_dim=x_dot.shape[1], x_embed_dim=x.shape[1], u_dim=u.shape[1])
+    dynamics_model = DynamicsModelEnsemble(x_dim=x_dot.shape[1], x_embed_dim=embed_x.shape[1], u_dim=u.shape[1])
     optimizer = torch.optim.Adam(dynamics_model.parameters(), lr=learning_rate)
-    train_batches = DataLoader(TensorDataset(train_x, train_u, train_x_dot), batch_size=batch_size, shuffle=True)
-    val_batches = DataLoader(TensorDataset(val_x, val_u, val_x_dot), batch_size=batch_size, shuffle=False)
+    train_batches = DataLoader(TensorDataset(train_embed_x, train_u, train_x_dot), batch_size=batch_size, shuffle=True)
+    val_batches = DataLoader(TensorDataset(val_embed_x, val_u, val_x_dot), batch_size=batch_size, shuffle=False)
     
     # start training loop
     patience = 50
@@ -129,8 +129,8 @@ def train_dynamics_model(
     best_val_loss = float("inf")
     for epoch in range(num_epochs):
         val_loss_history = []
-        for x_batch, u_batch, x_dot_batch in train_batches:
-            f, B = dynamics_model.predict_members(x_batch)
+        for embed_x_batch, u_batch, x_dot_batch in train_batches:
+            f, B = dynamics_model.predict_members(embed_x_batch)
             prediction = f + (B @ u_batch.unsqueeze(-1)).squeeze(-1)
             # Square each member's error before averaging across members and samples.
             loss = (prediction - x_dot_batch).square().sum(dim=-1).mean()
@@ -141,8 +141,8 @@ def train_dynamics_model(
         # validation loss
         with torch.no_grad():
             val_losses = []
-            for x_batch, u_batch, x_dot_batch in val_batches:
-                f_val, B_val = dynamics_model.predict_members(x_batch)
+            for embed_x_batch, u_batch, x_dot_batch in val_batches:
+                f_val, B_val = dynamics_model.predict_members(embed_x_batch)
                 prediction_val = f_val + (B_val @ u_batch.unsqueeze(-1)).squeeze(-1)
                 val_loss = (prediction_val - x_dot_batch).square().sum(dim=-1).mean()
                 val_losses.append(val_loss.item())
@@ -151,7 +151,7 @@ def train_dynamics_model(
 
         # test loss
         with torch.no_grad():
-            f_test, B_test = dynamics_model.predict_members(test_features)
+            f_test, B_test = dynamics_model.predict_members(test_embed_x)
             prediction_test = f_test.mean(dim=0) + (B_test.mean(dim=0) @ test_u.unsqueeze(-1)).squeeze(-1)
             test_loss = (prediction_test - test_x_dot).square().sum(dim=-1).mean()
 
@@ -174,9 +174,9 @@ def train_dynamics_model(
     # safe save to avoid partial writes
     with TemporaryDirectory(dir=save_path.parent) as directory:
         checkpoint = Path(directory) / save_path.name
-        raw_train_x = torch.from_numpy(raw_x[:len(train_x)].copy())
-        raw_val_x = torch.from_numpy(raw_x[len(train_x):].copy())
-        torch.save({"weights": best_model_state_dict, "train_x": raw_train_x, "val_x": raw_val_x}, checkpoint)
+        train_x = torch.from_numpy(x[:len(train_embed_x)].copy())
+        val_x = torch.from_numpy(x[len(train_embed_x):].copy())
+        torch.save({"weights": best_model_state_dict, "train_x": train_x, "val_x": val_x}, checkpoint)
         checkpoint.replace(save_path)
     print(f"Saved dynamics weights to {save_path}")
 
