@@ -1,9 +1,50 @@
 """Offline CV-STEM metric synthesis for continuous-time control-affine dynamics."""
 
+from threading import Event, Thread
+
 import cvxpy as cp
+import cvxpy.settings as settings
 import numpy as np
 import torch
+from cvxpy.reductions.cone2cone import affine2direct as cones
+from cvxpy.reductions.solvers.conic_solvers.mosek_conif import MOSEK, vectorized_lower_tri_to_triples
+from tqdm import tqdm
 
+class SparseMosek(MOSEK):
+    """CVXPY adapter for the sparse semidefinite constraints in CV-STEM."""
+
+    def name(self):
+        return "SPARSE_MOSEK"
+
+    def apply(self, problem):
+        if not problem.formatted:
+            problem = self.format_constraints(problem, self.EXP_CONE_ORDER)
+        data, inverse_data = cones.Dualize.apply(problem)
+        A, c, domains = data[settings.A], data[settings.C], data["K_dir"]
+
+        # CV-STEM contains linear constraints and PSD blocks.
+        psd_start = domains[cones.FREE] + domains[cones.NONNEG]
+        psd_columns = A[:, psd_start:].tocsc()
+        psd_objective = c[psd_start:]
+        data[settings.A] = A[:, :psd_start]
+        data[settings.C] = c[:psd_start]
+        data[settings.PARAM_PROB] = problem
+
+        A_blocks, c_blocks = [], []
+        start = 0
+        for block_index, dim in enumerate(domains[cones.PSD]):
+            stop = start + dim * (dim + 1) // 2
+            block = psd_columns[:, start:stop].tocsr()
+            # The nonzero rows are the only rows that contribute PSD coefficients.
+            for row in np.flatnonzero(np.diff(block.indptr)):
+                coefficients = vectorized_lower_tri_to_triples(block[[int(row)], :].tocoo(), dim)
+                A_blocks.append((int(row), block_index, coefficients))
+            c_blocks.append((block_index, vectorized_lower_tri_to_triples(psd_objective[start:stop], dim)))
+            start = stop
+
+        data["A_bar_data"] = A_blocks
+        data["c_bar_data"] = c_blocks
+        return data, inverse_data
 
 def synthesize_metrics(env, x, *, rate, dt_W=1.0, gain_weight=1.0, solver=cp.MOSEK):
     """Return one positive-definite metric per sample of x, with shape (N, n, n).
@@ -31,15 +72,19 @@ def synthesize_metrics(env, x, *, rate, dt_W=1.0, gain_weight=1.0, solver=cp.MOS
     constraints = [nu >= 1e-6]
     inverse_metrics = []
 
-    for A, B in zip(jacobians, input_matrices, strict=True):
+    samples = zip(jacobians, input_matrices, strict=True)
+    for A, B in tqdm(samples, total=len(x), desc="Building CV-STEM LMIs", unit="state"):
         W = cp.Variable((n, n), symmetric=True)
         inverse_metrics.append(W)
         residual = (W - identity) / dt_W + A @ W + W @ A.T + 2 * rate * W - 2 * nu * (B @ B.T)
         constraints.extend([W >> identity, chi * identity >> W, residual << 0])
 
     problem = cp.Problem(cp.Minimize(chi / rate + gain_weight * nu), constraints)
-    problem.solve(solver=solver)
+    problem.solve(solver=SparseMosek() if solver == cp.MOSEK else solver, verbose=True)
+
     if problem.status != cp.OPTIMAL:
         raise RuntimeError(f"CV-STEM solve returned {problem.status}")
 
     return nu.value * np.linalg.inv(np.stack([W.value for W in inverse_metrics]))
+
+

@@ -25,7 +25,7 @@ def call_eval_env(args):
     return eval_env
 
 def call_dynamics_checkpoint(args):
-    path = ROOT / "envs" / "assets" / args.task / f"{args.seed}.pth"
+    path = ROOT / "envs" / "assets" / "dynamics" / args.task / f"{args.seed}.pth"
     return torch.load(path, map_location="cpu", weights_only=True)
 
 def call_dynamics_model(eval_env, args, *, checkpoint=None):

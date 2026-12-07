@@ -170,7 +170,7 @@ def train_dynamics_model(
                 break
 
     seed = eval_env.get_attr("np_random_seed", indices=0)[0]
-    save_path = Path(__file__).resolve().parents[2] / "envs" / "assets" / env_name / f"{seed}.pth"
+    save_path = Path(__file__).resolve().parents[2] / "envs" / "assets" / "dynamics" / env_name / f"{seed}.pth"
     save_path.parent.mkdir(parents=True, exist_ok=True)
     # safe save to avoid partial writes
     with TemporaryDirectory(dir=save_path.parent) as directory:
