@@ -19,12 +19,12 @@ class QuadrotorEnv(TrackingEnv):
         (30.0, 30.0, 30.0, 2.0, 2.0, 2.0, 2.0 * GRAVITY, MAX_TILT, MAX_TILT, MAX_TILT),
     )
     xref_bounds = (
-        (-10.0, -10.0, 10.0, -0.25, -0.25, -0.125, 0.875 * GRAVITY, -MAX_TILT / 4, -MAX_TILT / 4, -MAX_TILT / 4),
-        (10.0, 10.0, 20.0, 0.25, 0.25, 0.125, 1.325 * GRAVITY, MAX_TILT / 4, MAX_TILT / 4, MAX_TILT / 4),
+        (-10.0, -10.0, 10.0, -0.25, -0.25, -0.125, 0.875 * GRAVITY, -MAX_TILT / 3, -MAX_TILT / 3, -MAX_TILT / 3),
+        (10.0, 10.0, 20.0, 0.25, 0.25, 0.125, 1.325 * GRAVITY, MAX_TILT / 3, MAX_TILT / 3, MAX_TILT / 3),
     )
     error_bounds = (
-        (-5.0, -5.0, -5.0, -0.125, -0.125, -0.125, -0.3 * GRAVITY, -MAX_TILT / 4, -MAX_TILT / 4, -MAX_TILT / 4),
-        (5.0, 5.0, 5.0, 0.125, 0.125, 0.125, 0.3 * GRAVITY, MAX_TILT / 4, MAX_TILT / 4, MAX_TILT / 4),
+        (-5.0, -5.0, -5.0, -0.125, -0.125, -0.125, -0.3 * GRAVITY, -MAX_TILT / 3, -MAX_TILT / 3, -MAX_TILT / 3),
+        (5.0, 5.0, 5.0, 0.125, 0.125, 0.125, 0.3 * GRAVITY, MAX_TILT / 3, MAX_TILT / 3, MAX_TILT / 3),
     )
     
 
@@ -40,19 +40,21 @@ class QuadrotorEnv(TrackingEnv):
         (0.0, 0.0, 0.0, 0.2, 0.2, 0.2, 0.0, 0.0, 0.0, 0.0),
     )
     reference_excitation = 0.005
-    # Half the discrete LQR gain for roll and pitch, with Q = 8 I and R = 6 I.
-    reference_gain = 0.567436865
-    # Hover feedback on [vz, thrust - g] with a separately tuned thrust-error gain.
-    reference_thrust_gain = (0.246053945, 1.0)
+    # Discrete hover LQR on [vy, roll] or [-vx, pitch], with Q = diag(0.0009, 1/3) and R = 1.
+    reference_gain = (0.029571020, 0.955177810)
+    # Discrete hover LQR on [vz, thrust - g], with Q = diag(0.19, 1) and R = 1.
+    reference_thrust_gain = (0.427035930, 1.353216860)
 
     dt, duration = 0.03, 9.0
     failure_penalty = 10.0
 
     def reference_control(self, x, excitation):
         uref = excitation.copy()
+        velocity_gain, tilt_gain = self.reference_gain
         vz_gain, thrust_gain = self.reference_thrust_gain
         uref[..., 0] -= vz_gain * x[..., 5] + thrust_gain * (x[..., 6] - GRAVITY)
-        uref[..., 1:3] -= self.reference_gain * x[..., 7:9]
+        uref[..., 1] -= velocity_gain * x[..., 4] + tilt_gain * x[..., 7]
+        uref[..., 2] += velocity_gain * x[..., 3] - tilt_gain * x[..., 8]
         return uref
 
     def get_f_and_B(self, x, u):

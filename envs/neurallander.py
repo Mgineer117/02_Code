@@ -36,11 +36,12 @@ class NeuralLanderEnv(TrackingEnv):
         (-HORIZONTAL_LIMIT / 2, -HORIZONTAL_LIMIT / 2, (VERTICAL_MIN - GRAVITY) / 2),
         (HORIZONTAL_LIMIT / 2, HORIZONTAL_LIMIT / 2, (VERTICAL_MAX - GRAVITY) / 2),
     )
-    # Velocity LQR linearized at 0.65 m and zero velocity, with Q = diag(1, 1, 2), R = 4 I.
+    # Vertical LQR on [z, vz] with Q = diag(8, 44.6688) and R = 4.
+    reference_height_gain = 1.337066444
     reference_gain = np.array([
         [0.31222635, 0.01736897, -0.00217288],
         [0.01690059, 0.38404462, 0.02589144],
-        [-0.00362598, 0.02661861, 0.71512248],
+        [0.0, 0.0, 3.577667410],
     ])
 
     # etc
@@ -50,7 +51,8 @@ class NeuralLanderEnv(TrackingEnv):
     reference_excitation = 0.25
     include_reference_trim = True
 
-    dt, duration = 0.03, 9.0
+    dt, duration = 0.03, 6.0
+    failure_penalty = 10.0
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -76,10 +78,17 @@ class NeuralLanderEnv(TrackingEnv):
         return features @ weights.T + bias
 
     def reference_trim(self, xref_0):
-        return -self.aerodynamic_force(xref_0) / MASS
+        trim = -self.aerodynamic_force(xref_0) / MASS
+        trim[2] = 0.0
+        return trim
 
     def reference_control(self, x, excitation):
-        return excitation - x[..., 3:] @ self.reference_gain.T
+        height = x[..., 2]
+        uref = excitation - x[..., 3:] @ self.reference_gain.T
+        # Fade vertical excitation at ground level so it does not shift the zero-height target.
+        uref[..., 2] -= (1.0 - height / self.x_bounds[1][2]) * excitation[..., 2]
+        uref[..., 2] -= self.reference_height_gain * height + self.aerodynamic_force(x)[..., 2] / MASS
+        return uref
 
     def get_f_and_B(self, x, u):
         ops = torch if torch.is_tensor(x) else np
