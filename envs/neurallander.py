@@ -81,16 +81,6 @@ class NeuralLanderEnv(TrackingEnv):
     def reference_control(self, x, excitation):
         return excitation - x[..., 3:] @ self.reference_gain.T
 
-    def encode_x(self, x):
-        ops = torch if torch.is_tensor(x) else np
-        features = []
-        for i, value in enumerate(ops.moveaxis(x, -1, 0)):
-            if i in self.angle_indices:
-                features.extend((ops.cos(value), ops.sin(value)))
-            elif i not in self.pos_indices:
-                features.append(value)
-        return ops.stack(features, axis=-1) if features else x[..., :0]
-
     def get_f_and_B(self, x, u):
         ops = torch if torch.is_tensor(x) else np
         f = ops.concatenate((x[..., 3:], self.aerodynamic_force(x) / MASS), axis=-1)

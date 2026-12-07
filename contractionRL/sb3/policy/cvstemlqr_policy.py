@@ -17,7 +17,9 @@ from contractionRL.ncm.sdp import synthesize_metrics
 class CVSTEMLQRPolicy(BasePolicy):
     def __init__(self, observation_space, action_space, env_class, dynamics_model, metric_bounds):
         super().__init__(observation_space, action_space)
-        self.metric = NeuralContractionMetric(observation_space["x"].shape[0], *metric_bounds)
+        x_dim = observation_space["x"].shape[0]
+        embed_x_dim = dynamics_model.models[0].x_embed_dim
+        self.metric = NeuralContractionMetric(x_dim, embed_x_dim, *metric_bounds)
         self.dynamics_model = dynamics_model.requires_grad_(False).eval()
         self.plant = env_class(model=self.dynamics_model)
 
@@ -28,7 +30,8 @@ class CVSTEMLQRPolicy(BasePolicy):
         angles = list(self.plant.angle_indices)
         error[..., angles] = (error[..., angles] + torch.pi) % (2 * torch.pi) - torch.pi
         _, B = self.plant.get_learned_f_and_B(x, uref)
-        return uref - (B.mT @ self.metric(x) @ error.unsqueeze(-1)).squeeze(-1)
+        embed_x = self.plant.encode_x(x)
+        return uref - (B.mT @ self.metric(embed_x) @ error.unsqueeze(-1)).squeeze(-1)
 
 
 class CVSTEMLQR(BaseAlgorithm):
@@ -76,6 +79,8 @@ class CVSTEMLQR(BaseAlgorithm):
     def learn(self, n_epochs, callback=None):
         train_x = torch.as_tensor(self.train_x, dtype=torch.float32, device=self.device)
         val_x = torch.as_tensor(self.val_x, dtype=torch.float32, device=self.device)
+        train_embed_x = self.policy.plant.encode_x(train_x)
+        val_embed_x = self.policy.plant.encode_x(val_x)
 
         M_hat = torch.as_tensor(self.M_hat, dtype=train_x.dtype, device=self.device)
         train_M_hat, val_M_hat = M_hat[:self.train_size], M_hat[self.train_size:]
@@ -93,13 +98,13 @@ class CVSTEMLQR(BaseAlgorithm):
         for epoch in tqdm(range(n_epochs), desc="NCM training", unit="epoch"):
             metric.train()
             optimizer.zero_grad()
-            loss = torch.linalg.matrix_norm(metric(train_x) - train_M_hat, ord="fro").mean()
+            loss = torch.linalg.matrix_norm(metric(train_embed_x) - train_M_hat, ord="fro").mean()
             loss.backward()
             optimizer.step()
 
             metric.eval()
             with torch.no_grad():
-                val_loss = (metric(val_x) - val_M_hat).square().mean().item()
+                val_loss = (metric(val_embed_x) - val_M_hat).square().mean().item()
             if val_loss < best_val_loss:
                 best_val_loss = val_loss
                 best_metric_weights = deepcopy(metric.state_dict())

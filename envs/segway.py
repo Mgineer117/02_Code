@@ -34,16 +34,6 @@ class SegwayEnv(TrackingEnv):
     def reference_control(self, x, excitation):
         return excitation - (x @ self.reference_gain)[..., None]
 
-    def encode_x(self, x):
-        ops = torch if torch.is_tensor(x) else np
-        features = []
-        for i, value in enumerate(ops.moveaxis(x, -1, 0)):
-            if i in self.angle_indices:
-                features.extend((ops.cos(value), ops.sin(value)))
-            elif i not in self.pos_indices:
-                features.append(value)
-        return ops.stack(features, axis=-1) if features else x[..., :0]
-
     def get_f_and_B(self, x, u):
         ops = torch if torch.is_tensor(x) else np
         _, pitch, speed, pitch_rate = ops.moveaxis(x, -1, 0)
@@ -78,7 +68,6 @@ class SegwayEnv(TrackingEnv):
         f, B = self.get_f_and_B(x, u)
         return f + (B @ np.expand_dims(u, -1)).squeeze(-1), {"f": f, "B": B}
 
-    learned_dynamics = true_dynamics
     dynamics = true_dynamics
 
     def failed(self, x):

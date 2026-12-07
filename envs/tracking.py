@@ -152,6 +152,21 @@ class TrackingEnv(gym.Env):
 
         raise RuntimeError("Could not sample a reference trajectory inside the tracking domain")
 
+    def encode_x(self, x):
+        # Width identifies encoded inputs when it differs from the physical state width.
+        encoded_dim = self.x_dim - len(self.pos_indices) + len(self.angle_indices)
+        if encoded_dim != self.x_dim and x.shape[-1] == encoded_dim:
+            return x
+
+        ops = torch if torch.is_tensor(x) else np
+        features = []
+        for i, value in enumerate(ops.moveaxis(x, -1, 0)):
+            if i in self.angle_indices:
+                value = (value + ops.pi) % (2 * ops.pi) - ops.pi
+                features.extend((ops.cos(value), ops.sin(value)))
+            elif i not in self.pos_indices:
+                features.append(value)
+        return ops.stack(features, axis=-1) if features else x[..., :0]
 
     def integrate(self, x, x_dot):
         assert x.shape[-1] == self.x_dim, "Integration requires physical coordinates x."
