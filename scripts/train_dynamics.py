@@ -6,8 +6,8 @@ from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.utils import set_random_seed
 
 from contractionRL.dynamics.trainer import train_dynamics_model
+from scripts.common import config_check
 from envs import ENVS
-
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -19,8 +19,8 @@ def main():
     parser.add_argument("--learning_rate", type=float, default=1e-3)
     parser.add_argument("--batch_size", type=int, default=256)
     args = parser.parse_args()
-    if args.num_envs < 1:
-        parser.error("--num_envs must be positive")
+
+    config_check(parser, args)
 
     for seed in args.seeds:
         set_random_seed(seed)
