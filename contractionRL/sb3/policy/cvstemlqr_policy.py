@@ -30,27 +30,37 @@ class CVSTEMLQRPolicy(BasePolicy):
 
 class CVSTEMLQR(BaseAlgorithm):
     def __init__(
-        self, policy=CVSTEMLQRPolicy, env=None, learning_rate=1e-3, rate=0.5, n_epochs=100,
-        seed=None, device="cpu", verbose=0, _init_setup_model=True, *, dynamics_model=None,
+        self, env, seed=None, learning_rate=1e-3, rate=0.5, device="cpu", verbose=0,
+        *, policy=CVSTEMLQRPolicy, _init_setup_model=True,
     ):
         super().__init__(
             policy, env, learning_rate, seed=seed, device=device, verbose=verbose,
             support_multi_env=True, supported_action_spaces=(Box,),
         )
-        self.rate = rate
-        self.n_epochs = n_epochs
-        self.metric_bounds = (0.1, 1.0)
-        if _init_setup_model:
-            plant = self.env.get_attr("unwrapped", indices=0)[0]
-            if dynamics_model is None:
-                dynamics_model = plant.model
-            member = dynamics_model.models[0]
-            self.env_class = type(plant)
-            self.model_kwargs = dict(
-                x_dim=member.x_dim, x_embed_dim=member.x_embed_dim, u_dim=member.u_dim,
-                hidden_dim=member.f_fc1.out_features, num_models=len(dynamics_model.models),
-            )
-            self._setup_model(dynamics_model)
+        if not _init_setup_model:
+            return
+
+        # extract dynamics model from env
+        plant = self.env.get_attr("unwrapped", indices=0)[0]
+
+        # SDP domain (same as we used for dynamics training)
+        self.x = self.env.train_x
+
+        # solve SDP to get targets for training ncm
+        x = np.asarray(self.x)
+        # SDP and define M lower and upper bounds for training ncm
+        self.M_hat = synthesize_metrics(plant, x, rate=rate)
+        eigenvalues = np.linalg.eigvalsh(self.M_hat)
+        self.metric_bounds = (0.95 * float(eigenvalues.min()), 1.05 * float(eigenvalues.max()))
+
+        self.env_class = type(plant)
+        dynamics_model = plant.model
+        member = dynamics_model.models[0]
+        self.model_kwargs = dict(
+            x_dim=member.x_dim, x_embed_dim=member.x_embed_dim, u_dim=member.u_dim,
+            hidden_dim=member.f_fc1.out_features, num_models=len(dynamics_model.models),
+        )
+        self._setup_model(dynamics_model)
 
     def _setup_model(self, dynamics_model=None):
         self.set_random_seed(self.seed)
@@ -60,35 +70,26 @@ class CVSTEMLQR(BaseAlgorithm):
             self.observation_space, self.action_space, self.env_class, dynamics_model, self.metric_bounds,
         ).to(self.device)
 
-    def learn(self, total_timesteps=None, callback=None, reset_num_timesteps=True, *, x):
-        x = np.asarray(x)
-        if x.ndim != 2 or x.shape[1] != self.policy.metric.x_dim:
-            raise ValueError("x must contain a batch of physical coordinates")
-        count = len(x) if total_timesteps is None else total_timesteps
-        if not 1 <= count <= len(x) or self.n_epochs < 1:
-            raise ValueError("The sample count must fit the dataset and the number of epochs must be positive")
-        x = x[:count]
+    def learn(self, n_epochs, callback=None, reset_num_timesteps=True):
+        x = torch.as_tensor(self.x, dtype=torch.float32, device=self.device)
+        M_hat = torch.as_tensor(self.M_hat, dtype=x.dtype, device=self.device)
 
-        targets = synthesize_metrics(self.policy.plant, x, rate=self.rate)
-        eigenvalues = np.linalg.eigvalsh(targets)
-        self.metric_bounds = (0.9 * float(eigenvalues.min()), 1.1 * float(eigenvalues.max()))
-        metric = self.policy.metric
-        metric.m_lower, metric.m_upper = self.metric_bounds
-        x = torch.as_tensor(x, dtype=torch.float32, device=self.device)
-        targets = torch.as_tensor(targets, dtype=x.dtype, device=self.device)
-
-        total_timesteps, callback = self._setup_learn(count, callback, reset_num_timesteps, "CVSTEMLQR")
+        # what is this
+        n_epochs, callback = self._setup_learn(n_epochs, callback, reset_num_timesteps, "CVSTEMLQR")
         callback.on_training_start(locals(), globals())
-        optimizer = torch.optim.Adam(metric.parameters(), lr=self.learning_rate)
-        metric.train()
-        for _ in range(self.n_epochs):
+        
+        optimizer = torch.optim.Adam(self.policy.metric.parameters(), lr=self.learning_rate)
+        self.policy.metric.train()
+        for epoch in range(n_epochs):
             optimizer.zero_grad()
-            loss = (metric(x) - targets).square().mean()
+            loss = (self.policy.metric(x) - M_hat).square().mean()
             loss.backward()
             optimizer.step()
-        self.num_timesteps = total_timesteps
-        self.logger.record("train/metric_loss", loss.item())
-        self.logger.dump(step=self.num_timesteps)
+
+            if epoch % 10 == 0:
+                self.logger.record("train/metric_loss", loss.item())
+                self.logger.dump(step=epoch)
+
         callback.update_locals(locals())
         callback.on_step()
         callback.on_training_end()

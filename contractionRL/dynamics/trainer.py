@@ -98,7 +98,8 @@ def train_dynamics_model(
 
     # prepare training and validation data
     data = _collect_noisy_trajectories(eval_env, num_samples)
-    data["x"] = eval_env.env_method("encode_x", data["x"], indices=0)[0]
+    raw_x = data["x"]
+    data["x"] = eval_env.env_method("encode_x", raw_x, indices=0)[0]
     x, u, x_dot = (torch.as_tensor(data[key], dtype=torch.float32) for key in ("x", "u", "x_dot"))
 
     split_ratio = 0.8
@@ -173,7 +174,8 @@ def train_dynamics_model(
     # safe save to avoid partial writes
     with TemporaryDirectory(dir=save_path.parent) as directory:
         checkpoint = Path(directory) / save_path.name
-        torch.save(best_model_state_dict, checkpoint)
+        raw_train_x = torch.from_numpy(raw_x[:len(train_x)].copy())
+        torch.save({"weights": best_model_state_dict, "train_x": raw_train_x}, checkpoint)
         checkpoint.replace(save_path)
     print(f"Saved dynamics weights to {save_path}")
 
