@@ -14,7 +14,7 @@ def main():
     parser.add_argument("--task", choices=ENVS, default="car")
     parser.add_argument("--seeds", type=list, default=[0,1,2,3,4])
     parser.add_argument("--num_envs", type=int, default=64)
-    parser.add_argument("--num_samples", type=int, default=100_000)
+    parser.add_argument("--num_samples", type=int, default=10_000)
     parser.add_argument("--num_epochs", type=int, default=1000)
     parser.add_argument("--learning_rate", type=float, default=1e-3)
     parser.add_argument("--batch_size", type=int, default=256)

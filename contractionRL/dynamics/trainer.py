@@ -51,7 +51,7 @@ def collect_reference_trajectories(eval_env, num_samples: int) -> dict[str, np.n
     return {key: np.concatenate(chunks, axis=0) for key, chunks in samples.items()}
 
 
-def _collect_noisy_trajectories(eval_env, num_samples):
+def collect_noisy_trajectories(eval_env, num_samples):
     u_low, u_high = np.asarray(eval_env.get_attr("u_bounds", indices=0)[0])
     episode_steps = eval_env.get_attr("episode_steps", indices=0)[0]
     samples = []
@@ -98,7 +98,7 @@ def train_dynamics_model(
     """Fit each ensemble member and save the best validation checkpoint."""
 
     # prepare training and validation data
-    data = _collect_noisy_trajectories(eval_env, num_samples)
+    data = collect_noisy_trajectories(eval_env, num_samples)
     x = data["x"]
     embed_x = torch.as_tensor(eval_env.env_method("encode_x", x, indices=0)[0], dtype=torch.float32)
     u, x_dot = (torch.as_tensor(data[key], dtype=torch.float32) for key in ("u", "x_dot"))
