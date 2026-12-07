@@ -1,6 +1,7 @@
 # Tested with Python 3.13.
 cvxpy==1.9.4
 gymnasium==1.4.0
+matplotlib==3.10.7
 Mosek==11.2.2
 numpy==2.5.5
 stable-baselines3==2.9.2

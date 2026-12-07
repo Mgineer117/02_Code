@@ -1,5 +1,7 @@
 """Fit a CV-STEM metric model and apply its tracking feedback."""
 
+from copy import deepcopy
+
 import numpy as np
 import torch
 from gymnasium.spaces import Box
@@ -73,23 +75,48 @@ class CVSTEMLQR(BaseAlgorithm):
     def learn(self, n_epochs, callback=None, reset_num_timesteps=True):
         x = torch.as_tensor(self.x, dtype=torch.float32, device=self.device)
         M_hat = torch.as_tensor(self.M_hat, dtype=x.dtype, device=self.device)
+        split = int(0.8 * len(x))
+        if split == 0:
+            raise ValueError("NCM fitting and validation require at least two samples")
+        train_x, val_x = x[:split], x[split:]
+        train_M_hat, val_M_hat = M_hat[:split], M_hat[split:]
 
         # what is this
         n_epochs, callback = self._setup_learn(n_epochs, callback, reset_num_timesteps, "CVSTEMLQR")
         callback.on_training_start(locals(), globals())
-        
-        optimizer = torch.optim.Adam(self.policy.metric.parameters(), lr=self.learning_rate)
-        self.policy.metric.train()
+
+        metric = self.policy.metric
+        optimizer = torch.optim.Adam(metric.parameters(), lr=self.learning_rate)
+        patience = 50
+        patience_counter = 0
+        best_val_loss = float("inf")
+        best_metric_weights = deepcopy(metric.state_dict())
         for epoch in range(n_epochs):
+            metric.train()
             optimizer.zero_grad()
-            loss = (self.policy.metric(x) - M_hat).square().mean()
+            loss = (metric(train_x) - train_M_hat).square().mean()
             loss.backward()
             optimizer.step()
 
-            if epoch % 10 == 0:
-                self.logger.record("train/metric_loss", loss.item())
-                self.logger.dump(step=epoch)
+            metric.eval()
+            with torch.no_grad():
+                val_loss = (metric(val_x) - val_M_hat).square().mean().item()
+            if val_loss < best_val_loss:
+                best_val_loss = val_loss
+                best_metric_weights = deepcopy(metric.state_dict())
+                patience_counter = 0
+            else:
+                patience_counter += 1
 
+            if epoch % 10 == 0 or epoch == n_epochs - 1 or patience_counter == patience:
+                self.logger.record("train/metric_loss", loss.item())
+                self.logger.record("train/val_metric_loss", val_loss)
+                self.logger.dump(step=epoch)
+            if patience_counter == patience:
+                print("Early stopping triggered.")
+                break
+
+        metric.load_state_dict(best_metric_weights)
         callback.update_locals(locals())
         callback.on_step()
         callback.on_training_end()

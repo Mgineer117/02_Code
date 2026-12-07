@@ -2,30 +2,120 @@ import json
 from pathlib import Path
 
 import numpy as np
+from matplotlib.backends.backend_pdf import PdfPages
+from matplotlib.figure import Figure
+
+
+METRICS = (
+    ("reward", "Cumulative reward"),
+    ("normalized_tracking_error", "Normalized tracking error AUC"),
+)
+
+
+def _bootstrap_ci(values, weights):
+    return np.percentile(weights @ values, [2.5, 97.5], axis=0)
+
 
 def _rollout_policy(model, eval_env):
     dt, episode_steps = eval_env.get_attr("dt")[0], eval_env.get_attr("episode_steps")[0]
-    
-    returns = np.zeros(eval_env.num_envs)
-    normalized_tracking_errors = np.full((eval_env.num_envs, episode_steps), np.nan)
+    step_rewards = np.empty((eval_env.num_envs, episode_steps))
+    step_errors = np.empty((eval_env.num_envs, episode_steps + 1))
 
     obs = eval_env.reset()
+    step_errors[:, 0] = [info["normalized_tracking_error"] for info in eval_env.reset_infos]
     for step in range(episode_steps):
         actions, _ = model.predict(obs, deterministic=False)
         obs, rewards, _, infos = eval_env.step(actions)
-        returns += rewards
-        normalized_tracking_errors[:, step] = dt * np.asarray([info["normalized_tracking_error"] for info in infos])
-    
-    return {
-        "mean_reward": float(returns.mean()),
-        "std_reward": float(returns.std()),
-        "mean_normalized_tracking_error": float(normalized_tracking_errors.sum(axis=1).mean()),
-        "std_normalized_tracking_error": float(normalized_tracking_errors.sum(axis=1).std()),
+        step_rewards[:, step] = rewards
+        step_errors[:, step + 1] = [info["normalized_tracking_error"] for info in infos]
+
+    # Resample complete environment trajectories with the same weights at every time.
+    n = eval_env.num_envs
+    weights = np.random.default_rng(0).multinomial(n, np.full(n, 1 / n), size=2_000) / n
+    error_lower, error_upper = _bootstrap_ci(step_errors, weights)
+    horizon = {"time_seconds": (dt * np.arange(1, episode_steps + 1)).tolist()}
+    horizon["normalized_tracking_error"] = {
+        "time_seconds": [0.0, *horizon["time_seconds"]],
+        "mean": step_errors.mean(axis=0).tolist(),
+        "std": step_errors.std(axis=0).tolist(),
+        "ci95_lower": error_lower.tolist(),
+        "ci95_upper": error_upper.tolist(),
     }
+    summary = {}
+    for (metric, _), steps in zip(METRICS, (step_rewards, dt * step_errors[:, 1:]), strict=True):
+        cumulative = np.cumsum(steps, axis=1)
+        lower, upper = _bootstrap_ci(cumulative, weights)
+        for stat, values in (
+            ("mean", cumulative.mean(axis=0)),
+            ("std", cumulative.std(axis=0)),
+            ("ci95_lower", lower),
+            ("ci95_upper", upper),
+        ):
+            key = f"{stat}_{metric}"
+            horizon[key] = values.tolist()
+            summary[key] = float(values[-1])
+    return {**summary, "horizon": horizon}
+
+
+def _plot_learning_curve(learning_curve, best_model, log_dir):
+    figure = Figure(figsize=(10, 4), layout="constrained")
+    figure.suptitle("Policy learning curve (mean and 95% bootstrap CI)")
+    timesteps = [evaluation["timesteps"] for evaluation in learning_curve]
+    for ax, (metric, label) in zip(figure.subplots(1, 2), METRICS, strict=True):
+        mean_key = f"mean_{metric}"
+        lower_key, upper_key = f"ci95_lower_{metric}", f"ci95_upper_{metric}"
+        if learning_curve:
+            ax.plot(
+                timesteps, [evaluation[mean_key] for evaluation in learning_curve], "o-",
+                markersize=3, color="C0", label="Intermediate checkpoints",
+            )
+            ax.vlines(
+                timesteps, [evaluation[lower_key] for evaluation in learning_curve],
+                [evaluation[upper_key] for evaluation in learning_curve], color="C0",
+            )
+        ax.plot(
+            best_model["timesteps"], best_model[mean_key], "D",
+            markersize=4, color="C1", label="Best model",
+        )
+        ax.vlines(best_model["timesteps"], best_model[lower_key], best_model[upper_key], color="C1")
+        if not learning_curve:
+            ax.set_xticks([best_model["timesteps"]])
+        ax.set(xlabel="Training timesteps", ylabel=label)
+        ax.grid(alpha=0.25)
+    figure.axes[0].legend()
+    figure.savefig(log_dir / "learning_curve.pdf")
+
+
+def _plot_horizon_curves(evaluations, log_dir):
+    with PdfPages(log_dir / "horizon_curves.pdf") as pdf:
+        for evaluation in evaluations:
+            figure = Figure(figsize=(10, 4), layout="constrained")
+            checkpoint = evaluation["checkpoint"]
+            title = "Best model" if checkpoint == "best_model.zip" else f"Checkpoint at {evaluation['timesteps']:,} steps"
+            figure.suptitle(f"{title} (mean and 95% bootstrap CI)")
+            horizon = evaluation["horizon"]
+            error = horizon["normalized_tracking_error"]
+            curves = (
+                (
+                    horizon["time_seconds"], horizon["mean_reward"],
+                    horizon["ci95_lower_reward"], horizon["ci95_upper_reward"], "Cumulative reward",
+                ),
+                (
+                    error["time_seconds"], error["mean"],
+                    error["ci95_lower"], error["ci95_upper"], "Normalized tracking error",
+                ),
+            )
+            for ax, (time, mean, lower, upper, label) in zip(figure.subplots(1, 2), curves, strict=True):
+                ax.plot(time, mean)
+                ax.fill_between(time, lower, upper, alpha=0.2)
+                ax.set(xlabel="Horizon (s)", ylabel=label, xlim=(0, time[-1]))
+                ax.grid(alpha=0.25)
+            figure.axes[1].set_title(f"Error at reset: {error['mean'][0]:.3g}")
+            pdf.savefig(figure)
 
 
 def evaluate_policy(eval_env, algo_class, log_dir, info_keys=()):
-    """Evaluate one episode per vectorized environment for each checkpoint."""
+    """Evaluate each checkpoint over the episode horizon and save the results and plots."""
 
     log_dir = Path(log_dir)
     best_policy_path = log_dir / "best_model.zip"
@@ -56,7 +146,7 @@ def evaluate_policy(eval_env, algo_class, log_dir, info_keys=()):
     with results_path.open("w", encoding="utf-8") as file:
         json.dump(results, file, indent=2)
 
+    _plot_learning_curve(learning_curve, best_model, log_dir)
+    _plot_horizon_curves(evaluations, log_dir)
     print(f"Evaluation results saved to {results_path}")
     return results
-
-# TODO: relevant plotting code.

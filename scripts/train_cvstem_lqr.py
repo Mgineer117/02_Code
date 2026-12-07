@@ -26,7 +26,7 @@ def main(argv=None):
         date_time = datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d_%H-%M-%S_%f")
         log_dir = ROOT / "logs" / args.task / "cvstem_lqr" / str(args.seed) / date_time
         model = CVSTEMLQR(env=train_env, seed=args.seed, verbose=1)
-        model.learn(n_epochs=100)
+        model.learn(n_epochs=1000)
         model.save(log_dir / "best_model")
         evaluate_policy(eval_env, CVSTEMLQR, log_dir)
     finally:
