@@ -91,7 +91,8 @@ class CVSTEMLQR(BaseAlgorithm):
         patience_counter = 0
         best_val_loss = float("inf")
         best_metric_weights = deepcopy(metric.state_dict())
-        for epoch in tqdm(range(n_epochs), desc="NCM training", unit="epoch"):
+        progress = tqdm(range(n_epochs), desc="NCM training", unit="epoch")
+        for epoch in progress:
             metric.train()
             optimizer.zero_grad()
             loss = torch.linalg.matrix_norm(metric(train_embed_x) - train_M_hat, ord="fro").mean()
@@ -101,6 +102,8 @@ class CVSTEMLQR(BaseAlgorithm):
             metric.eval()
             with torch.no_grad():
                 val_loss = (metric(val_embed_x) - val_M_hat).square().mean().item()
+            train_loss = loss.item()
+            progress.set_postfix(train_loss=train_loss, val_loss=val_loss)
             if val_loss < best_val_loss:
                 best_val_loss = val_loss
                 best_metric_weights = deepcopy(metric.state_dict())
@@ -109,7 +112,7 @@ class CVSTEMLQR(BaseAlgorithm):
                 patience_counter += 1
 
             if epoch % 10 == 0 or epoch == n_epochs - 1 or patience_counter == patience:
-                self.logger.record("train/metric_loss", loss.item())
+                self.logger.record("train/metric_loss", train_loss)
                 self.logger.record("train/val_metric_loss", val_loss)
                 with tqdm.external_write_mode():
                     self.logger.dump(step=epoch)
