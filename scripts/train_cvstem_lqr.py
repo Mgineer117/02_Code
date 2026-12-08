@@ -4,8 +4,8 @@ import argparse
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from contractionRL.evaluator import evaluate_policy
 from contractionRL.sb3 import CVSTEMLQR
+from contractionRL.sb3.evaluator import evaluate_policy
 from envs import ENVS
 from scripts.common import ROOT, call_eval_env, call_train_env, config_check, cvstem_metrics_path, get_log_path
 
@@ -34,7 +34,7 @@ def main(argv=None):
 
         log_dir = get_log_path(args)
         model = CVSTEMLQR(env=train_env, seed=args.seed, metrics_path=metrics_path)
-        model.learn(n_epochs=1000)
+        model.learn(n_epochs=3000)
         model.save(log_dir / "best_model")
         evaluate_policy(eval_env, CVSTEMLQR, log_dir)
     finally:

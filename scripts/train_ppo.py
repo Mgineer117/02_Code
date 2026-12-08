@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from contractionRL.evaluator import TrackingEvalCallback, evaluate_policy
+from contractionRL.sb3.evaluator import TrackingEvalCallback, evaluate_policy
 
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import CheckpointCallback
@@ -16,7 +16,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--task", choices=ENVS, default="car")
     parser.add_argument("--num_envs", type=int, default=64, help="We always assume vectorized environments, so this must be at least 2.")
-    parser.add_argument("--num_timesteps", type=int, default=1_000_000, help="Total transitions across environments")
+    parser.add_argument("--num_timesteps", type=int, default=3_000_000, help="Total transitions across environments")
     parser.add_argument("--seed", type=int, default=0)
     parser.set_defaults(algo="ppo")
     args = parser.parse_args(argv)
