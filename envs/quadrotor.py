@@ -46,7 +46,7 @@ class QuadrotorEnv(TrackingEnv):
     reference_thrust_gain = (0.143921837, 0.632132422)
 
     dt, duration = 0.03, 9.0
-    failure_penalty = 10.0
+    failure_penalty = 100.0
 
     def reference_control(self, x, excitation):
         uref = excitation.copy()

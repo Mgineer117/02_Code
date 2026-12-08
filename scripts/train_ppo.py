@@ -1,14 +1,12 @@
 """Run SB3 PPO on an analytical tracking environment."""
 
 import argparse
-import json
-from pathlib import Path
 
 from contractionRL.sb3.evaluator import TrackingEvalCallback, evaluate_policy
 
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import CheckpointCallback
-from scripts.common import call_eval_env, call_train_env, config_check, get_config_path, get_log_path
+from scripts.common import call_eval_env, call_train_env, config_check, get_log_path
 
 from envs import ENVS
 
@@ -18,17 +16,23 @@ def main(argv=None):
     parser.add_argument("--num_envs", type=int, default=64, help="We always assume vectorized environments, so this must be at least 2.")
     parser.add_argument("--num_timesteps", type=int, default=3_000_000, help="Total transitions across environments")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--policy", default="ContractionActorCritic")
+    parser.add_argument("--learning_rate", type=float, default=3e-4)
+    parser.add_argument("--n_steps", type=int, default=64)
+    parser.add_argument("--batch_size", type=int, default=64)
+    parser.add_argument("--n_epochs", type=int, default=5)
+    parser.add_argument("--gamma", type=float, default=0.99)
+    parser.add_argument("--gae_lambda", type=float, default=0.95)
+    parser.add_argument("--clip_range", type=float, default=0.2)
+    parser.add_argument("--normalize_advantage", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--ent_coef", type=float, default=0.0)
+    parser.add_argument("--vf_coef", type=float, default=1.0)
+    parser.add_argument("--max_grad_norm", type=float, default=0.5)
+    parser.add_argument("--target_kl", type=float, default=0.1)
     parser.set_defaults(algo="ppo")
     args = parser.parse_args(argv)
 
     config_check(parser, args)
-
-    config_path = get_config_path(args)
-    try:
-        with config_path.open(encoding="utf-8") as config_file:
-            ppo_config = json.load(config_file)
-    except (OSError, json.JSONDecodeError) as error:
-        parser.error(f"Could not load PPO config at {config_path} ({error})")
 
     # define eval and train environments
     eval_env = call_eval_env(args)
@@ -36,7 +40,7 @@ def main(argv=None):
 
     # set up policy and start policy optimization
     log_dir = get_log_path(args)
-    freq = max(args.num_timesteps // (10 * train_env.num_envs), 1)
+    freq = max(args.num_timesteps // (20 * train_env.num_envs), 1)
     callbacks = [
         CheckpointCallback(save_freq=freq, save_path=str(log_dir / "checkpoints"), name_prefix="ppo"),
         TrackingEvalCallback(
@@ -46,7 +50,11 @@ def main(argv=None):
     ]
     model = PPO(
         env=train_env, seed=args.seed, device="cpu", verbose=1,
-        tensorboard_log=str(log_dir), **ppo_config,
+        policy=args.policy, tensorboard_log=str(log_dir),
+        learning_rate=args.learning_rate, n_steps=args.n_steps, batch_size=args.batch_size, n_epochs=args.n_epochs,
+        gamma=args.gamma, gae_lambda=args.gae_lambda, clip_range=args.clip_range,
+        normalize_advantage=args.normalize_advantage, ent_coef=args.ent_coef, vf_coef=args.vf_coef,
+        max_grad_norm=args.max_grad_norm, target_kl=args.target_kl,
     )
     model.learn(total_timesteps=args.num_timesteps, callback=callbacks)
     model.save(log_dir / "final_model")

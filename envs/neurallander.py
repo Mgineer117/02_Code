@@ -52,7 +52,7 @@ class NeuralLanderEnv(TrackingEnv):
     include_reference_trim = True
 
     dt, duration = 0.03, 6.0
-    failure_penalty = 10.0
+    failure_penalty = 100.0
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)

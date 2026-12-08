@@ -6,7 +6,7 @@ from importlib import import_module
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--algo", choices=("ppo", "cvstem_lqr"), required=True)
+    parser.add_argument("--algo", choices=("ppo", "cvstem_lqr", "c3m"), required=True)
     args, script_args = parser.parse_known_args()
 
     module = import_module(f"scripts.train_{args.algo}")

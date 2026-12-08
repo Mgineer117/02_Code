@@ -29,7 +29,7 @@ class SegwayEnv(TrackingEnv):
     reference_gain = np.array([-10.47587042, -32.93856432, -25.46074223, -11.55510076])
 
     dt, duration = 0.03, 6.0
-    failure_penalty = 10.0
+    failure_penalty = 100.0
 
     def reference_control(self, x, excitation):
         return excitation - (x @ self.reference_gain)[..., None]
