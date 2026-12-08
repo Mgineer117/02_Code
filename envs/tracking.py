@@ -95,8 +95,11 @@ class TrackingEnv(gym.Env):
         error = self._squared_tracking_error()
         reward = self._tracking_error - error - self.failure_penalty * terminated
         self._tracking_error = error
+        previous_error = self._normalized_tracking_error
         self._normalized_tracking_error = self._tracking_error / (self._init_tracking_error + 1e-8)
-        return self._observe(), reward, terminated, self._step == self.episode_steps, self._info()
+        info = self._info()
+        info["previous_normalized_tracking_error"] = previous_error
+        return self._observe(), reward, terminated, self._step == self.episode_steps, info
 
     def initial_pair(self):
         # Sample the initial xref and x.

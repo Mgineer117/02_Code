@@ -4,10 +4,10 @@ import argparse
 import json
 from pathlib import Path
 
-from contractionRL.evaluator import evaluate_policy
+from contractionRL.evaluator import TrackingEvalCallback, evaluate_policy
 
 from stable_baselines3 import PPO
-from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback
+from stable_baselines3.common.callbacks import CheckpointCallback
 from scripts.common import call_eval_env, call_train_env, config_check, get_config_path, get_log_path
 
 from envs import ENVS
@@ -39,7 +39,10 @@ def main(argv=None):
     freq = max(args.num_timesteps // (10 * train_env.num_envs), 1)
     callbacks = [
         CheckpointCallback(save_freq=freq, save_path=str(log_dir / "checkpoints"), name_prefix="ppo"),
-        EvalCallback(eval_env, eval_freq=freq, deterministic=False, log_path=str(log_dir), best_model_save_path=str(log_dir)),
+        TrackingEvalCallback(
+            eval_env, eval_freq=freq, n_eval_episodes=100, deterministic=False, log_path=str(log_dir),
+            best_model_save_path=str(log_dir),
+        ),
     ]
     model = PPO(
         env=train_env, seed=args.seed, device="cpu", verbose=1,

@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.figure import Figure
+from stable_baselines3.common.callbacks import EvalCallback
 
 
 METRICS = (
@@ -42,7 +43,8 @@ def _rollout_policy(model, eval_env):
         "ci95_upper": error_upper.tolist(),
     }
     summary = {}
-    for (metric, _), steps in zip(METRICS, (step_rewards, dt * step_errors[:, 1:]), strict=True):
+    error_areas = 0.5 * dt * (step_errors[:, :-1] + step_errors[:, 1:])
+    for (metric, _), steps in zip(METRICS, (step_rewards, error_areas), strict=True):
         cumulative = np.cumsum(steps, axis=1)
         lower, upper = _bootstrap_ci(cumulative, weights)
         for stat, values in (
@@ -55,6 +57,26 @@ def _rollout_policy(model, eval_env):
             horizon[key] = values.tolist()
             summary[key] = float(values[-1])
     return {**summary, "horizon": horizon}
+
+
+class TrackingEvalCallback(EvalCallback):
+    """Accumulate tracking-error AUC on the episodes used for mean reward."""
+
+    def _init_callback(self) -> None:
+        super()._init_callback()
+        self.dt = self.eval_env.get_attr("dt")[0]
+        self.episode_auc = np.zeros(self.eval_env.num_envs)
+
+    def _log_success_callback(self, locals_, globals_) -> None:
+        super()._log_success_callback(locals_, globals_)
+        i = locals_["i"]
+        info = locals_["info"]
+        self.episode_auc[i] += 0.5 * self.dt * (
+            info["previous_normalized_tracking_error"] + info["normalized_tracking_error"]
+        )
+        if locals_["done"]:
+            self.logger.record_mean("eval/normalized_tracking_error_auc", self.episode_auc[i])
+            self.episode_auc[i] = 0.0
 
 
 def _plot_learning_curve(learning_curve, best_model, log_dir):
