@@ -46,7 +46,11 @@ class SparseMosek(MOSEK):
         data["c_bar_data"] = c_blocks
         return data, inverse_data
 
-def synthesize_cvstem_metrics(env, x, *, rate, dt_W=1.0, gain_weight=1.0, solver=cp.MOSEK):
+class InfeasibleMetricError(RuntimeError):
+    """The solver certified that the metric synthesis SDP is infeasible."""
+
+
+def synthesize_cvstem_metrics(env, x, *, rate, dt_W=1.0, iota=1.0, solver=cp.MOSEK):
     """Return one positive-definite metric per sample of x, with shape (N, n, n).
 
     Use the environment's dynamics at zero control, preferring learned getters when present.
@@ -79,16 +83,18 @@ def synthesize_cvstem_metrics(env, x, *, rate, dt_W=1.0, gain_weight=1.0, solver
         residual = (W - identity) / dt_W + A @ W + W @ A.T + 2 * rate * W - 2 * nu * (B @ B.T)
         constraints.extend([W >> identity, chi * identity >> W, residual << 0])
 
-    problem = cp.Problem(cp.Minimize(chi / rate + gain_weight * nu), constraints)
+    problem = cp.Problem(cp.Minimize(chi / rate + iota * nu), constraints)
     problem.solve(solver=SparseMosek() if solver == cp.MOSEK else solver, verbose=True)
 
+    if problem.status == cp.INFEASIBLE:
+        raise InfeasibleMetricError("CV-STEM solve returned infeasible")
     if problem.status != cp.OPTIMAL:
         raise RuntimeError(f"CV-STEM solve returned {problem.status}")
 
     return nu.value * np.linalg.inv(np.stack([W.value for W in inverse_metrics]))
 
 
-def synthesize_freeY_metrics(env, x, *, rate, dt_W=1.0, gain_weight=1.0, solver=cp.MOSEK):
+def synthesize_freeY_metrics(env, x, *, rate, dt_W=1.0, iota=1.0, solver=cp.MOSEK):
     """Return one positive-definite metric per sample of x, with shape (N, n, n).
 
     Use the environment's dynamics at zero control, preferring learned getters when present.
@@ -127,7 +133,7 @@ def synthesize_freeY_metrics(env, x, *, rate, dt_W=1.0, gain_weight=1.0, solver=
             cp.norm(Y, "fro") <= nu * np.linalg.norm(B, "fro"),
         ])
 
-    problem = cp.Problem(cp.Minimize(chi / rate + gain_weight * nu), constraints)
+    problem = cp.Problem(cp.Minimize(chi / rate + iota * nu), constraints)
     problem.solve(solver=SparseMosek() if solver == cp.MOSEK else solver, verbose=True)
 
     if problem.status != cp.OPTIMAL:

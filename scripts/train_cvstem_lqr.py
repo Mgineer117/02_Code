@@ -16,7 +16,7 @@ def main(argv=None):
     parser.add_argument("--num_envs", type=int, default=64)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--rate", type=float, default=0.5)
-    parser.add_argument("--gain_weight", type=float, default=1.0)
+    parser.add_argument("--iota", type=float, default=1.0)
     parser.set_defaults(algo="cvstem_lqr")
     args = parser.parse_args(argv)
 
@@ -24,8 +24,8 @@ def main(argv=None):
 
     metrics_path = cvstem_metrics_path(args)
     if not metrics_path.is_file():
-        parser.error(f"Missing {metrics_path}. Run python -m scripts.synthesize_M --task {args.task} "
-                     f"--seed {args.seed} --rate {args.rate} --gain_weight {args.gain_weight}")
+        parser.error(f"Missing {metrics_path}. Run python -m scripts.synthesize_cvstem_M --task {args.task} "
+                     f"--seed {args.seed} --rate {args.rate} --iota {args.iota}")
 
     eval_env = call_eval_env(args)
     train_env = None
