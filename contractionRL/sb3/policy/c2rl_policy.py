@@ -91,7 +91,7 @@ class C2RL(PPO):
 
             metric.eval()
             with torch.no_grad():
-                val_loss = (metric(val_embed_x) - val_M_hat).square().mean().item()
+                val_loss = torch.linalg.matrix_norm(metric(val_embed_x) - val_M_hat, ord="fro").mean().item()
             progress.set_postfix(train_loss=loss.item(), val_loss=val_loss)
             if val_loss < best_val_loss:
                 best_val_loss = val_loss

@@ -101,7 +101,7 @@ class CVSTEMLQR(BaseAlgorithm):
 
             metric.eval()
             with torch.no_grad():
-                val_loss = (metric(val_embed_x) - val_M_hat).square().mean().item()
+                val_loss = torch.linalg.matrix_norm(metric(val_embed_x) - val_M_hat, ord="fro").mean().item()
             train_loss = loss.item()
             progress.set_postfix(train_loss=train_loss, val_loss=val_loss)
             if val_loss < best_val_loss:
