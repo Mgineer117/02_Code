@@ -59,9 +59,10 @@ def _field_derivatives(dynamics, encode_x, x, batch_size):
 class C3M(BaseAlgorithm):
     def __init__(self, env, seed=None, *, learning_rate=1e-3, rate=0.5, epsilon=None,
                  m_lower=0.1, m_upper=10.0, batch_size=64, num_directions=1024,
-                 tensorboard_log=None, device="cpu", policy=C3MPolicy, _init_setup_model=True):
+                 tensorboard_log=None, device="cpu", verbose=0, policy=C3MPolicy, _init_setup_model=True):
         super().__init__(policy, env, learning_rate, seed=seed, device=device,
-                         tensorboard_log=tensorboard_log, support_multi_env=True, supported_action_spaces=(Box,))
+                         tensorboard_log=tensorboard_log, verbose=verbose,
+                         support_multi_env=True, supported_action_spaces=(Box,))
         self.rate = rate
         self.epsilon = 0.1 * rate if epsilon is None else epsilon
         self.batch_size = batch_size
@@ -119,6 +120,7 @@ class C3M(BaseAlgorithm):
         def run_epoch(rows, training, generator=None):
             self.policy.set_training_mode(training)
             total_loss = 0.0
+            component_means = torch.zeros(3, device=self.device)
             passed = 0
             for batch in rows.split(self.batch_size):
                 obs = {key: values[batch] for key, values in data.items()}
@@ -126,20 +128,30 @@ class C3M(BaseAlgorithm):
                 contraction, c1, c2 = self._residuals(
                     obs, fields[batch], jacobians[batch], perpendicular[batch], plant.encode_x, training,
                 )
-                loss = c2.square().sum(dim=(1, 2, 3)).mean()
-                for matrix in (contraction, c1):
-                    margin = self.epsilon * torch.eye(matrix.size(-1), device=self.device)
-                    loss = loss + _sampled_violation(matrix + margin, self.num_directions, generator)
+                c2_loss = c2.square().sum(dim=(1, 2, 3)).mean()
+                contraction_loss, c1_loss = (
+                    _sampled_violation(
+                        matrix + self.epsilon * torch.eye(matrix.size(-1), device=self.device),
+                        self.num_directions, generator,
+                    )
+                    for matrix in (contraction, c1)
+                )
+                loss = c2_loss + contraction_loss + c1_loss
                 if not torch.isfinite(loss):
                     raise FloatingPointError("Nonfinite C3M loss")
                 if training:
                     optimizer.zero_grad()
                     loss.backward()
                     optimizer.step()
+                    components = torch.stack((contraction_loss, c1_loss, c2_loss)).detach()
+                    component_means += components * (len(batch) / len(rows))
                 else:
                     eig = torch.linalg.eigvalsh(contraction.detach())
                     passed += (eig[:, -1] <= -self.epsilon).sum().item()
                 total_loss += loss.item() * len(batch)
+            if training:
+                for name, value in zip(("C", "c1", "c2"), component_means.tolist(), strict=True):
+                    self.logger.record(f"train/loss_{name}", value)
             return total_loss / len(rows), passed / len(rows)
 
         best_loss = float("inf")
