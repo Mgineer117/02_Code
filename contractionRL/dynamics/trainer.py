@@ -125,7 +125,7 @@ def train_dynamics_model(
     val_batches = DataLoader(TensorDataset(val_embed_x, val_u, val_x_dot), batch_size=batch_size, shuffle=False)
     
     # start training loop
-    patience = 50
+    patience = 500
     patience_counter = 0
     best_val_loss = float("inf")
     for epoch in tqdm(range(num_epochs), desc=f"{env_name} dynamics training", unit="epoch"):

@@ -42,6 +42,8 @@ class QuadrotorEnv(TrackingEnv):
     reference_excitation = (0.25, 0.005, 0.005, 0.005)
     # Discrete hover LQR on [vy, roll] or [-vx, pitch], with Q = diag(0.0009, 1/3) and R = 4.
     reference_gain = (0.014862368, 0.613264370)
+    # Discrete hover LQR on [vz, thrust - g], with Q = diag(0.19, 1) and R = 9.
+    reference_thrust_gain = (0.143921837, 0.632132422)
 
     dt, duration = 0.03, 9.0
     failure_penalty = 10.0
@@ -49,6 +51,8 @@ class QuadrotorEnv(TrackingEnv):
     def reference_control(self, x, excitation):
         uref = excitation.copy()
         velocity_gain, tilt_gain = self.reference_gain
+        vz_gain, thrust_gain = self.reference_thrust_gain
+        uref[..., 0] -= vz_gain * x[..., 5] + thrust_gain * (x[..., 6] - GRAVITY)
         uref[..., 1] -= velocity_gain * x[..., 4] + tilt_gain * x[..., 7]
         uref[..., 2] += velocity_gain * x[..., 3] - tilt_gain * x[..., 8]
         return uref

@@ -11,7 +11,6 @@ from tqdm import tqdm
 
 from contractionRL.dynamics.models import DynamicsModelEnsemble
 from contractionRL.ncm.models import NeuralContractionMetric
-from contractionRL.ncm.sdp import synthesize_metrics
 
 
 class CVSTEMLQRPolicy(BasePolicy):
@@ -36,8 +35,8 @@ class CVSTEMLQRPolicy(BasePolicy):
 
 class CVSTEMLQR(BaseAlgorithm):
     def __init__(
-        self, env, seed=None, learning_rate=1e-3, rate=0.5, device="cpu", verbose=0,
-        *, policy=CVSTEMLQRPolicy, _init_setup_model=True,
+        self, env, seed=None, learning_rate=1e-3, device="cpu", verbose=0,
+        *, metrics_path=None, policy=CVSTEMLQRPolicy, _init_setup_model=True,
     ):
         super().__init__(
             policy, env, learning_rate, seed=seed, device=device, verbose=verbose,
@@ -46,16 +45,13 @@ class CVSTEMLQR(BaseAlgorithm):
         if not _init_setup_model:
             return
 
-        # extract dynamics model from env
         plant = self.env.get_attr("unwrapped", indices=0)[0]
-
-        # SDP domain (same as we used for dynamics training)
-        self.train_x, self.val_x = self.env.train_x, self.env.val_x
-        self.train_size, self.val_size = len(self.train_x), len(self.val_x)
-        self.x = np.concatenate((self.train_x, self.val_x))
-
-        # SDP and define M lower and upper bounds for training ncm
-        self.M_hat = synthesize_metrics(plant, self.x, rate=rate)
+        with np.load(metrics_path) as archive:
+            x = archive["x"]
+            self.M_hat = archive["M"]
+            self.train_size = int(archive["train_size"])
+        
+        self.train_x, self.val_x = x[:self.train_size], x[self.train_size:]
         eigenvalues = np.linalg.eigvalsh(self.M_hat)
         self.metric_bounds = (0.95 * float(eigenvalues.min()), 1.05 * float(eigenvalues.max()))
 
