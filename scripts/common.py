@@ -1,5 +1,8 @@
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
+from sympy import root
 import torch
 from stable_baselines3.common.env_util import make_vec_env
 
@@ -18,6 +21,12 @@ def freeY_metrics_path(args):
     filename = f"{args.seed}_{args.rate}_{args.gain_weight}.npz"
     return ROOT / "envs" / "assets" / "freeY_M" / args.task / filename
 
+def get_log_path(args):
+    date_time = datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d_%H-%M-%S_%f")
+    return ROOT / "logs" / args.task / args.algo / str(args.seed) / date_time
+
+def get_config_path(args):
+    return ROOT / "configs" / args.task / f"{args.algo}.json"
 
 def config_check(parser, args):
     # list params to check

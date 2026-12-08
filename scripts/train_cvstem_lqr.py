@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from contractionRL.evaluator import evaluate_policy
 from contractionRL.sb3 import CVSTEMLQR
 from envs import ENVS
-from scripts.common import ROOT, call_eval_env, call_train_env, config_check, cvstem_metrics_path
+from scripts.common import ROOT, call_eval_env, call_train_env, config_check, cvstem_metrics_path, get_log_path
 
 
 def main(argv=None):
@@ -17,8 +17,11 @@ def main(argv=None):
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--rate", type=float, default=0.5)
     parser.add_argument("--gain_weight", type=float, default=1.0)
+    parser.set_defaults(algo="cvstem_lqr")
     args = parser.parse_args(argv)
+
     config_check(parser, args)
+
     metrics_path = cvstem_metrics_path(args)
     if not metrics_path.is_file():
         parser.error(f"Missing {metrics_path}. Run python -m scripts.synthesize_M --task {args.task} "
@@ -29,8 +32,7 @@ def main(argv=None):
     try:
         train_env = call_train_env(eval_env, args)
 
-        date_time = datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d_%H-%M-%S_%f")
-        log_dir = ROOT / "logs" / args.task / "cvstem_lqr" / str(args.seed) / date_time
+        log_dir = get_log_path(args)
         model = CVSTEMLQR(env=train_env, seed=args.seed, metrics_path=metrics_path)
         model.learn(n_epochs=1000)
         model.save(log_dir / "best_model")

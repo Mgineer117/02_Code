@@ -2,17 +2,15 @@
 
 import argparse
 import json
-from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from contractionRL.evaluator import evaluate_policy
 
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback
-from scripts.common import call_eval_env, call_train_env, config_check
+from scripts.common import call_eval_env, call_train_env, config_check, get_config_path, get_log_path
 
-from envs import ENVS, LEARNED_ENVS
+from envs import ENVS
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
@@ -20,12 +18,12 @@ def main(argv=None):
     parser.add_argument("--num_envs", type=int, default=64, help="We always assume vectorized environments, so this must be at least 2.")
     parser.add_argument("--num_timesteps", type=int, default=1_000_000, help="Total transitions across environments")
     parser.add_argument("--seed", type=int, default=0)
+    parser.set_defaults(algo="ppo")
     args = parser.parse_args(argv)
 
     config_check(parser, args)
 
-    root = Path(__file__).resolve().parents[1]
-    config_path = root / "configs" / args.task / "ppo.json"
+    config_path = get_config_path(args)
     try:
         with config_path.open(encoding="utf-8") as config_file:
             ppo_config = json.load(config_file)
@@ -37,8 +35,7 @@ def main(argv=None):
     train_env = call_train_env(eval_env, args)
 
     # set up policy and start policy optimization
-    date_time = datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d_%H-%M-%S_%f")
-    log_dir = root / "logs" / args.task / "ppo" / str(args.seed) / date_time
+    log_dir = get_log_path(args)
     freq = max(args.num_timesteps // (10 * train_env.num_envs), 1)
     callbacks = [
         CheckpointCallback(save_freq=freq, save_path=str(log_dir / "checkpoints"), name_prefix="ppo"),
