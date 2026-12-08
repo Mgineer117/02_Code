@@ -7,31 +7,32 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from contractionRL.ncm.sdp import synthesize_metrics
+from contractionRL.ncm.sdp import synthesize_cvstem_metrics
 from envs import ENVS
-from scripts.common import ROOT, call_eval_env, call_train_env
+from scripts.common import call_eval_env, call_train_env, cvstem_metrics_path
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--task", choices=ENVS, default="car")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--rate", type=float, default=0.5)
+    parser.add_argument("--gain_weight", type=float, default=1.0)
     parser.set_defaults(num_envs=1)
     args = parser.parse_args(argv)
 
-    rate = 0.5
     with closing(call_eval_env(args)) as eval_env, closing(call_train_env(eval_env, args)) as env:
         if env.train_x is None or env.val_x is None:
             parser.error(f"The {args.task} seed {args.seed} checkpoint needs both train_x and val_x.")
         train_size = len(env.train_x)
         x = np.concatenate((env.train_x, env.val_x))
-        M = synthesize_metrics(env.get_attr("unwrapped")[0], x, rate=rate)
+        M = synthesize_cvstem_metrics(env.get_attr("unwrapped")[0], x, rate=args.rate, gain_weight=args.gain_weight)
 
-    path = ROOT / "envs" / "assets" / "cvstem_M" / args.task / f"{args.seed}.npz"
+    path = cvstem_metrics_path(args)
     path.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=path.parent) as directory:
         tmp = Path(directory) / path.name
-        np.savez_compressed(tmp, x=x, M=M, train_size=train_size, rate=rate)
+        np.savez_compressed(tmp, x=x, M=M, train_size=train_size, rate=args.rate, gain_weight=args.gain_weight)
         tmp.replace(path)
     print(f"Saved {len(M)} contraction metrics to {path}")
 

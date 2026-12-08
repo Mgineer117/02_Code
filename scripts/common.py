@@ -10,6 +10,15 @@ from envs import ENVS, LEARNED_ENVS
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def cvstem_metrics_path(args):
+    filename = f"{args.seed}_{args.rate}_{args.gain_weight}.npz"
+    return ROOT / "envs" / "assets" / "cvstem_M" / args.task / filename
+
+def freeY_metrics_path(args):
+    filename = f"{args.seed}_{args.rate}_{args.gain_weight}.npz"
+    return ROOT / "envs" / "assets" / "freeY_M" / args.task / filename
+
+
 def config_check(parser, args):
     # list params to check
     num_timesteps = getattr(args, "num_timesteps", None)
