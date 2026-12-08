@@ -107,7 +107,7 @@ class C3M(BaseAlgorithm):
         return contraction, c1, c2
 
     def learn(self, observations, train_size, dynamics, n_epochs, callback=None):
-        _, callback = self._setup_learn(n_epochs * train_size, callback, tb_log_name="C3M")
+        _, callback = self._setup_learn(n_epochs, callback, tb_log_name="C3M")
         callback.on_training_start(locals(), globals())
         plant = self.env.get_attr("unwrapped", indices=0)[0]
         data = {key: observations[key].to(self.device, torch.float32) for key in ("x", "xref", "uref")}
@@ -162,7 +162,7 @@ class C3M(BaseAlgorithm):
             generator = torch.Generator(device=self.device).manual_seed(self.seed or 0)
             val_rows = torch.arange(train_size, len(data["x"]), device=self.device)
             val_loss, fraction = run_epoch(val_rows, False, generator)
-            self.num_timesteps += train_size
+            self.num_timesteps += 1
             if val_loss < best_loss:
                 best_loss = val_loss
                 best_weights = deepcopy(self.policy.state_dict())

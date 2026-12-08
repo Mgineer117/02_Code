@@ -21,10 +21,10 @@ def main(argv=None):
     parser.add_argument("--task", choices=ENVS, default="car")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--num_envs", type=int, default=64)
-    parser.add_argument("--n_epochs", type=int, default=100)
+    parser.add_argument("--n_epochs", type=int, default=1000)
     parser.add_argument("--num_directions", type=int, default=1024)
-    parser.add_argument("--batch_size", type=int, default=64)
-    parser.add_argument("--learning_rate", type=float, default=1e-3)
+    parser.add_argument("--batch_size", type=int, default=1024)
+    parser.add_argument("--learning_rate", type=float, default=1e-4)
     parser.add_argument("--m_lower", type=float, default=0.1)
     parser.add_argument("--m_upper", type=float, default=10.0)
     parser.set_defaults(algo="c3m")
@@ -59,7 +59,7 @@ def main(argv=None):
 
         model.learn(observations, len(train_x), dynamics, args.n_epochs, callback=callbacks)
         model.save(log_dir / "final_model")
-        evaluate_policy(eval_env, C3M, log_dir)
+        evaluate_policy(eval_env, C3M, log_dir, step_unit="epochs")
     finally:
         eval_env.close()
 

@@ -79,7 +79,7 @@ class TrackingEvalCallback(EvalCallback):
             self.episode_auc[i] = 0.0
 
 
-def _plot_learning_curve(learning_curve, best_model, log_dir):
+def _plot_learning_curve(learning_curve, best_model, log_dir, step_unit):
     figure = Figure(figsize=(10, 4), layout="constrained")
     figure.suptitle("Policy learning curve (mean and 95% bootstrap CI)")
     timesteps = [evaluation["timesteps"] for evaluation in learning_curve]
@@ -102,18 +102,20 @@ def _plot_learning_curve(learning_curve, best_model, log_dir):
         ax.vlines(best_model["timesteps"], best_model[lower_key], best_model[upper_key], color="C1")
         if not learning_curve:
             ax.set_xticks([best_model["timesteps"]])
-        ax.set(xlabel="Training timesteps", ylabel=label)
+        ax.set(xlabel=f"Training {step_unit}", ylabel=label)
         ax.grid(alpha=0.25)
     figure.axes[0].legend()
     figure.savefig(log_dir / "learning_curve.pdf")
 
 
-def _plot_horizon_curves(evaluations, log_dir):
+def _plot_horizon_curves(evaluations, log_dir, step_unit):
     with PdfPages(log_dir / "horizon_curves.pdf") as pdf:
         for evaluation in evaluations:
             figure = Figure(figsize=(10, 4), layout="constrained")
             checkpoint = evaluation["checkpoint"]
-            title = "Best model" if checkpoint == "best_model.zip" else f"Checkpoint at {evaluation['timesteps']:,} steps"
+            step = evaluation["timesteps"]
+            unit = step_unit.removesuffix("s") if step == 1 else step_unit
+            title = "Best model" if checkpoint == "best_model.zip" else f"Checkpoint at {step:,} {unit}"
             figure.suptitle(f"{title} (mean and 95% bootstrap CI)")
             horizon = evaluation["horizon"]
             error = horizon["normalized_tracking_error"]
@@ -136,7 +138,7 @@ def _plot_horizon_curves(evaluations, log_dir):
             pdf.savefig(figure)
 
 
-def evaluate_policy(eval_env, algo_class, log_dir, info_keys=()):
+def evaluate_policy(eval_env, algo_class, log_dir, info_keys=(), *, step_unit="timesteps"):
     """Evaluate each checkpoint over the episode horizon and save the results and plots."""
 
     log_dir = Path(log_dir)
@@ -168,7 +170,7 @@ def evaluate_policy(eval_env, algo_class, log_dir, info_keys=()):
     with results_path.open("w", encoding="utf-8") as file:
         json.dump(results, file, indent=2)
 
-    _plot_learning_curve(learning_curve, best_model, log_dir)
-    _plot_horizon_curves(evaluations, log_dir)
+    _plot_learning_curve(learning_curve, best_model, log_dir, step_unit)
+    _plot_horizon_curves(evaluations, log_dir, "steps" if step_unit == "timesteps" else step_unit)
     print(f"Evaluation results saved to {results_path}")
     return results
