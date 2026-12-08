@@ -50,7 +50,7 @@ class InfeasibleMetricError(RuntimeError):
     """The solver certified that the metric synthesis SDP is infeasible."""
 
 
-def synthesize_cvstem_metrics(env, x, *, rate, dt_W=1.0, iota=1.0, solver=cp.MOSEK):
+def synthesize_cvstem_metrics(env, x, *, lbd, dt_W=1.0, iota=1.0, solver=cp.MOSEK):
     """Return one positive-definite metric per sample of x, with shape (N, n, n).
 
     Use the environment's dynamics at zero control, preferring learned getters when present.
@@ -80,10 +80,10 @@ def synthesize_cvstem_metrics(env, x, *, rate, dt_W=1.0, iota=1.0, solver=cp.MOS
     for A, B in tqdm(samples, total=len(x), desc="Building CV-STEM LMIs", unit="state"):
         W = cp.Variable((n, n), symmetric=True)
         inverse_metrics.append(W)
-        residual = (W - identity) / dt_W + A @ W + W @ A.T + 2 * rate * W - 2 * nu * (B @ B.T)
+        residual = (W - identity) / dt_W + A @ W + W @ A.T + 2 * lbd * W - 2 * nu * (B @ B.T)
         constraints.extend([W >> identity, chi * identity >> W, residual << 0])
 
-    problem = cp.Problem(cp.Minimize(chi / rate + iota * nu), constraints)
+    problem = cp.Problem(cp.Minimize(chi / lbd + iota * nu), constraints)
     problem.solve(solver=SparseMosek() if solver == cp.MOSEK else solver, verbose=True)
 
     if problem.status == cp.INFEASIBLE:
@@ -94,7 +94,7 @@ def synthesize_cvstem_metrics(env, x, *, rate, dt_W=1.0, iota=1.0, solver=cp.MOS
     return nu.value * np.linalg.inv(np.stack([W.value for W in inverse_metrics]))
 
 
-def synthesize_freeY_metrics(env, x, *, rate, dt_W=1.0, iota=1.0, solver=cp.MOSEK):
+def synthesize_freeY_metrics(env, x, *, lbd, dt_W=1.0, iota=1.0, solver=cp.MOSEK):
     """Return one positive-definite metric per sample of x, with shape (N, n, n).
 
     Use the environment's dynamics at zero control, preferring learned getters when present.
@@ -127,13 +127,13 @@ def synthesize_freeY_metrics(env, x, *, rate, dt_W=1.0, iota=1.0, solver=cp.MOSE
         Y = cp.Variable((env.u_dim, n))
         inverse_metrics.append(W)
         BY = B @ Y
-        residual = (W - identity) / dt_W + A @ W + W @ A.T + 2 * rate * W + BY + BY.T
+        residual = (W - identity) / dt_W + A @ W + W @ A.T + 2 * lbd * W + BY + BY.T
         constraints.extend([
             W >> identity, chi * identity >> W, residual << 0,
             cp.norm(Y, "fro") <= nu * np.linalg.norm(B, "fro"),
         ])
 
-    problem = cp.Problem(cp.Minimize(chi / rate + iota * nu), constraints)
+    problem = cp.Problem(cp.Minimize(chi / lbd + iota * nu), constraints)
     problem.solve(solver=SparseMosek() if solver == cp.MOSEK else solver, verbose=True)
 
     if problem.status != cp.OPTIMAL:

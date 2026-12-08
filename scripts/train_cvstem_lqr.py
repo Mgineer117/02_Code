@@ -1,13 +1,14 @@
 """Fit CV-STEM-LQR using precomputed contraction metrics."""
 
 import argparse
+import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from contractionRL.sb3 import CVSTEMLQR
 from contractionRL.sb3.evaluator import evaluate_policy
 from envs import ENVS
-from scripts.common import ROOT, call_eval_env, call_train_env, config_check, cvstem_metrics_path, get_log_path
+from scripts.common import ROOT, call_eval_env, call_train_env, config_check, cvstem_metrics_path, get_config_path, get_log_path
 
 
 def main(argv=None):
@@ -15,17 +16,15 @@ def main(argv=None):
     parser.add_argument("--task", choices=ENVS, default="car")
     parser.add_argument("--num_envs", type=int, default=64)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--rate", type=float, default=0.5)
-    parser.add_argument("--iota", type=float, default=1.0)
     parser.set_defaults(algo="cvstem_lqr")
     args = parser.parse_args(argv)
 
-    config_check(parser, args)
+    with get_config_path(args).open() as file:
+        config = json.load(file)
+        lbd, iota = float(config["lbd"]), float(config["iota"])
+    config_check(parser, args, lbd=lbd, iota=iota)
 
-    metrics_path = cvstem_metrics_path(args)
-    if not metrics_path.is_file():
-        parser.error(f"Missing {metrics_path}. Run python -m scripts.synthesize_cvstem_M --task {args.task} "
-                     f"--seed {args.seed} --rate {args.rate} --iota {args.iota}")
+    metrics_path = cvstem_metrics_path(args, lbd=lbd, iota=iota)
 
     eval_env = call_eval_env(args)
     train_env = None

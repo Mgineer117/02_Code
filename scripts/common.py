@@ -13,12 +13,12 @@ from envs import ENVS, LEARNED_ENVS
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def cvstem_metrics_path(args):
-    filename = f"{args.seed}_{args.rate}_{args.iota}.npz"
+def cvstem_metrics_path(args, *, lbd, iota):
+    filename = f"{args.seed}_{lbd}_{iota}.npz"
     return ROOT / "envs" / "assets" / "cvstem_M" / args.task / filename
 
 def freeY_metrics_path(args):
-    filename = f"{args.seed}_{args.rate}_{args.iota}.npz"
+    filename = f"{args.seed}_{args.lbd}_{args.iota}.npz"
     return ROOT / "envs" / "assets" / "freeY_M" / args.task / filename
 
 def get_log_path(args):
@@ -28,7 +28,7 @@ def get_log_path(args):
 def get_config_path(args):
     return ROOT / "configs" / args.task / f"{args.algo}.json"
 
-def config_check(parser, args):
+def config_check(parser, args, *, lbd=None, iota=None):
     # list params to check
     num_timesteps = getattr(args, "num_timesteps", None)
     num_envs = getattr(args, "num_envs", None)
@@ -37,6 +37,14 @@ def config_check(parser, args):
         parser.error("--num_timesteps must be positive")
     if num_envs is not None and num_envs < 2:
         parser.error("--num_envs must be at least 2")
+    if getattr(args, "algo", None) == "c2rl":
+        if args.ncm_epochs < 1:
+            parser.error("--ncm_epochs must be positive")
+    if lbd is not None and iota is not None:
+        metrics_path = cvstem_metrics_path(args, lbd=lbd, iota=iota)
+        if not metrics_path.is_file():
+            parser.error(f"Missing {metrics_path}. Run python -m scripts.synthesize_cvstem_M --task {args.task} "
+                         f"--seed {args.seed} --lbd {lbd} --iota {iota}")
 
 def call_eval_env(args):
     eval_env = make_vec_env(ENVS[args.task], n_envs=args.num_envs, seed=args.seed, env_kwargs={"terminate_on_failure": False})

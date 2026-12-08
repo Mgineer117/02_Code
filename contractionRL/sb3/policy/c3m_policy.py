@@ -57,18 +57,17 @@ def _field_derivatives(dynamics, encode_x, x, batch_size):
 
 
 class C3M(BaseAlgorithm):
-    def __init__(self, env, seed=None, *, learning_rate=1e-3, rate=0.5, epsilon=None,
+    def __init__(self, env, seed=None, *, learning_rate=1e-3, lbd=0.5,
                  m_lower=0.1, m_upper=10.0, batch_size=64, num_directions=1024,
                  tensorboard_log=None, device="cpu", verbose=0, policy=C3MPolicy, _init_setup_model=True):
         super().__init__(policy, env, learning_rate, seed=seed, device=device,
                          tensorboard_log=tensorboard_log, verbose=verbose,
                          support_multi_env=True, supported_action_spaces=(Box,))
-        self.rate = rate
-        self.epsilon = 0.1 * rate if epsilon is None else epsilon
+        self.lbd = lbd
         self.batch_size = batch_size
         self.num_directions = num_directions
-        if min(rate, learning_rate, batch_size, num_directions) <= 0 or self.epsilon < 0:
-            raise ValueError("C3M requires positive rate, learning rate and batch sizes, and nonnegative epsilon")
+        if min(lbd, learning_rate, batch_size, num_directions) <= 0:
+            raise ValueError("C3M requires positive lbd, learning rate, batch size and number of directions")
         if _init_setup_model:
             plant = self.env.get_attr("unwrapped", indices=0)[0]
             self.policy_kwargs = dict(embed_x_dim=plant.encode_x(torch.zeros(plant.x_dim)).numel(),
@@ -99,10 +98,10 @@ class C3M(BaseAlgorithm):
         dot_M = dM[:, 0] + torch.einsum("bs,bsij->bij", u, dM[:, 1:])
         A = jacobians[:, 0] + torch.einsum("bs,bsij->bij", u, jacobians[:, 1:])
         closed_loop = A + fields[:, :, 1:] @ K
-        contraction = dot_M + closed_loop.mT @ M + M @ closed_loop + 2 * self.rate * M
+        contraction = dot_M + closed_loop.mT @ M + M @ closed_loop + 2 * self.lbd * M
 
         JW = jacobians @ W[:, None]
-        c1 = perpendicular.mT @ (-dW[:, 0] + JW[:, 0] + JW[:, 0].mT + 2 * self.rate * W) @ perpendicular
+        c1 = perpendicular.mT @ (-dW[:, 0] + JW[:, 0] + JW[:, 0].mT + 2 * self.lbd * W) @ perpendicular
         c2 = perpendicular.mT[:, None] @ (dW[:, 1:] - JW[:, 1:] - JW[:, 1:].mT) @ perpendicular[:, None]
         return contraction, c1, c2
 
@@ -129,13 +128,8 @@ class C3M(BaseAlgorithm):
                     obs, fields[batch], jacobians[batch], perpendicular[batch], plant.encode_x, training,
                 )
                 c2_loss = c2.square().sum(dim=(1, 2, 3)).mean()
-                contraction_loss, c1_loss = (
-                    _sampled_violation(
-                        matrix + self.epsilon * torch.eye(matrix.size(-1), device=self.device),
-                        self.num_directions, generator,
-                    )
-                    for matrix in (contraction, c1)
-                )
+                contraction_loss = _sampled_violation(contraction, self.num_directions, generator)
+                c1_loss = _sampled_violation(c1, self.num_directions, generator)
                 loss = c2_loss + contraction_loss + c1_loss
                 if not torch.isfinite(loss):
                     raise FloatingPointError("Nonfinite C3M loss")
@@ -147,7 +141,7 @@ class C3M(BaseAlgorithm):
                     component_means += components * (len(batch) / len(rows))
                 else:
                     eig = torch.linalg.eigvalsh(contraction.detach())
-                    passed += (eig[:, -1] <= -self.epsilon).sum().item()
+                    passed += (eig[:, -1] <= 0).sum().item()
                 total_loss += loss.item() * len(batch)
             if training:
                 for name, value in zip(("C", "c1", "c2"), component_means.tolist(), strict=True):

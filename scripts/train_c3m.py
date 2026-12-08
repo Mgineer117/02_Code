@@ -31,7 +31,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     config_check(parser, args)
     with get_config_path(args).open() as file:
-        rate = json.load(file)["rate"]
+        lbd = json.load(file)["lbd"]
 
     checkpoint = call_dynamics_checkpoint(args)
     train_x, val_x = checkpoint["train_x"], checkpoint["val_x"]
@@ -52,7 +52,7 @@ def main(argv=None):
             ),
         ]
         model = C3M(
-            eval_env, seed=args.seed, tensorboard_log=str(log_dir), verbose=1, rate=rate,
+            eval_env, seed=args.seed, tensorboard_log=str(log_dir), verbose=1, lbd=lbd,
             num_directions=args.num_directions, batch_size=args.batch_size, learning_rate=args.learning_rate,
             m_lower=args.m_lower, m_upper=args.m_upper,
         )
