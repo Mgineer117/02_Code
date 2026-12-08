@@ -15,16 +15,16 @@ class QuadrotorEnv(TrackingEnv):
     # x: [px, py, pz, vx, vy, vz, thrust, roll, pitch, yaw]
     dynamics_pos_indices = (0, 1)
     x_bounds = (
-        (-30.0, -30.0, 0.0, -2.0, -2.0, -2.0, 0.5 * GRAVITY, -MAX_TILT, -MAX_TILT, -MAX_TILT),
-        (30.0, 30.0, 30.0, 2.0, 2.0, 2.0, 2.0 * GRAVITY, MAX_TILT, MAX_TILT, MAX_TILT),
+        (-20.0, -20.0, 0.0, -2.0, -2.0, -2.0, 0.5 * GRAVITY, -MAX_TILT, -MAX_TILT, -MAX_TILT),
+        (20.0, 20.0, 20.0, 2.0, 2.0, 2.0, 1.5 * GRAVITY, MAX_TILT, MAX_TILT, MAX_TILT),
     )
     xref_bounds = (
-        (-10.0, -10.0, 10.0, -0.25, -0.25, -0.125, 0.875 * GRAVITY, -MAX_TILT / 3, -MAX_TILT / 3, -MAX_TILT / 3),
-        (10.0, 10.0, 20.0, 0.25, 0.25, 0.125, 1.325 * GRAVITY, MAX_TILT / 3, MAX_TILT / 3, MAX_TILT / 3),
+        (-5.0, -5.0, 7.5, -0.25, -0.25, -0.125, 0.875 * GRAVITY, -MAX_TILT / 3, -MAX_TILT / 3, -MAX_TILT / 3),
+        (5.0, 5.0, 12.5, 0.25, 0.25, 0.125, 1.125 * GRAVITY, MAX_TILT / 3, MAX_TILT / 3, MAX_TILT / 3),
     )
     error_bounds = (
-        (-5.0, -5.0, -5.0, -0.125, -0.125, -0.125, -0.2 * GRAVITY, -MAX_TILT / 3, -MAX_TILT / 3, -MAX_TILT / 3),
-        (5.0, 5.0, 5.0, 0.125, 0.125, 0.125, 0.2 * GRAVITY, MAX_TILT / 3, MAX_TILT / 3, MAX_TILT / 3),
+        (-5.0, -5.0, -2.5, -0.125, -0.125, -0.125, -0.2 * GRAVITY, -MAX_TILT / 3, -MAX_TILT / 3, -MAX_TILT / 3),
+        (5.0, 5.0, 2.5, 0.125, 0.125, 0.125, 0.2 * GRAVITY, MAX_TILT / 3, MAX_TILT / 3, MAX_TILT / 3),
     )
     
 
@@ -39,11 +39,9 @@ class QuadrotorEnv(TrackingEnv):
         (0.0, 0.0, 0.0, -0.2, -0.2, -0.2, 0.0, 0.0, 0.0, 0.0),
         (0.0, 0.0, 0.0, 0.2, 0.2, 0.2, 0.0, 0.0, 0.0, 0.0),
     )
-    reference_excitation = 0.005
-    # Discrete hover LQR on [vy, roll] or [-vx, pitch], with Q = diag(0.0009, 1/3) and R = 1.
-    reference_gain = (0.029571020, 0.955177810)
-    # Discrete hover LQR on [vz, thrust - g], with Q = diag(0.19, 1) and R = 1.
-    reference_thrust_gain = (0.427035930, 1.353216860)
+    reference_excitation = (0.25, 0.005, 0.005, 0.005)
+    # Discrete hover LQR on [vy, roll] or [-vx, pitch], with Q = diag(0.0009, 1/3) and R = 4.
+    reference_gain = (0.014862368, 0.613264370)
 
     dt, duration = 0.03, 9.0
     failure_penalty = 10.0
@@ -51,8 +49,6 @@ class QuadrotorEnv(TrackingEnv):
     def reference_control(self, x, excitation):
         uref = excitation.copy()
         velocity_gain, tilt_gain = self.reference_gain
-        vz_gain, thrust_gain = self.reference_thrust_gain
-        uref[..., 0] -= vz_gain * x[..., 5] + thrust_gain * (x[..., 6] - GRAVITY)
         uref[..., 1] -= velocity_gain * x[..., 4] + tilt_gain * x[..., 7]
         uref[..., 2] += velocity_gain * x[..., 3] - tilt_gain * x[..., 8]
         return uref
