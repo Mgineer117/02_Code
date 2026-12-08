@@ -24,7 +24,7 @@ def main(argv=None):
     parser.add_argument("--n_epochs", type=int, default=1000)
     parser.add_argument("--num_directions", type=int, default=1024)
     parser.add_argument("--batch_size", type=int, default=1024)
-    parser.add_argument("--learning_rate", type=float, default=1e-4)
+    parser.add_argument("--learning_rate", type=float, default=3e-4)
     parser.add_argument("--m_lower", type=float, default=0.1)
     parser.add_argument("--m_upper", type=float, default=10.0)
     parser.set_defaults(algo="c3m")
