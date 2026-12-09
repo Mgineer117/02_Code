@@ -1,3 +1,4 @@
+from argparse import Namespace
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -13,8 +14,8 @@ from envs import ENVS, LEARNED_ENVS
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def cvstem_metrics_path(args, *, lbd, iota):
-    filename = f"{args.seed}_{lbd}_{iota}.npz"
+def cvstem_metrics_path(args):
+    filename = f"{args.seed}_{args.lbd}_{args.iota}.npz"
     return ROOT / "envs" / "assets" / "cvstem_M" / args.task / filename
 
 def freeY_metrics_path(args):
@@ -41,7 +42,7 @@ def config_check(parser, args, *, lbd=None, iota=None):
         if args.ncm_epochs < 1:
             parser.error("--ncm_epochs must be positive")
     if lbd is not None and iota is not None:
-        metrics_path = cvstem_metrics_path(args, lbd=lbd, iota=iota)
+        metrics_path = cvstem_metrics_path(Namespace(task=args.task, seed=args.seed, lbd=lbd, iota=iota))
         if not metrics_path.is_file():
             parser.error(f"Missing {metrics_path}. Run python -m scripts.synthesize_cvstem_M --task {args.task} "
                          f"--seed {args.seed} --lbd {lbd} --iota {iota}")

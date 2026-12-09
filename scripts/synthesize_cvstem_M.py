@@ -20,7 +20,7 @@ def main(argv=None):
     parser.add_argument("--iota", type=float, default=1.0)
     parser.set_defaults(num_envs=1)
     args = parser.parse_args(argv)
-    path = cvstem_metrics_path(args, lbd=args.lbd, iota=args.iota)
+    path = cvstem_metrics_path(args)
     path.parent.mkdir(parents=True, exist_ok=True)
     infeasible_path = path.with_suffix(".infeasible")
 

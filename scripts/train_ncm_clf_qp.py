@@ -30,7 +30,7 @@ def main(argv=None):
     try:
         train_env = call_train_env(eval_env, args)
         log_dir = get_log_path(args)
-        metrics_path = cvstem_metrics_path(args, lbd=lbd, iota=iota)
+        metrics_path = cvstem_metrics_path(argparse.Namespace(task=args.task, seed=args.seed, lbd=lbd, iota=iota))
         model = NCMCLFQP(env=train_env, seed=args.seed, lbd=lbd, metrics_path=metrics_path)
         model.set_logger(configure(str(log_dir), ["stdout", "csv", "tensorboard"]))
 

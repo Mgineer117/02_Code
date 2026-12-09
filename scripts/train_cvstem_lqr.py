@@ -24,7 +24,7 @@ def main(argv=None):
         lbd, iota = float(config["lbd"]), float(config["iota"])
     config_check(parser, args, lbd=lbd, iota=iota)
 
-    metrics_path = cvstem_metrics_path(args, lbd=lbd, iota=iota)
+    metrics_path = cvstem_metrics_path(argparse.Namespace(task=args.task, seed=args.seed, lbd=lbd, iota=iota))
 
     eval_env = call_eval_env(args)
     train_env = None
