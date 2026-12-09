@@ -11,7 +11,7 @@ import torch
 
 from contractionRL.sb3.policy.ncm_clf_qp_policy import NCMCLFQPPolicy, solve_clf_qp
 from envs.car import LearnedCarEnv
-from scripts.common import ROOT, call_dynamics_model, call_eval_env, cvstem_metrics_path, freeY_metrics_path
+from scripts.common import ASSETS, call_dynamics_model, call_eval_env, cvstem_metrics_path, freeY_metrics_path
 
 
 @torch.no_grad()
@@ -69,7 +69,7 @@ def main(argv=None):
         metrics_path = cvstem_metrics_path(args)
     else:
         metrics_path = freeY_metrics_path(args)
-    checkpoint = ROOT / "envs" / "assets" / "ncm" / metrics_path.parent.parent.name / args.task / metrics_path.with_suffix(".pth").name
+    checkpoint = ASSETS / "ncm" / metrics_path.parent.parent.name / args.task / metrics_path.with_suffix(".pth").name
     if not checkpoint.is_file():
         parser.error(f"Missing trained NCM: {checkpoint}")
 

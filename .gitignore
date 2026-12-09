@@ -1,6 +1,6 @@
 *.pyc
 *.npz
-!envs/assets/cvstem_M/*/*.npz
+!assets/cvstem_M/*/*.npz
 *.zip
 events.out.tfevents.*
 logs/

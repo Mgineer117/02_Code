@@ -11,7 +11,7 @@ from tqdm import tqdm
 
 from contractionRL.ncm.models import NeuralContractionMetric
 from envs import ENVS
-from scripts.common import ROOT, cvstem_metrics_path, freeY_metrics_path
+from scripts.common import ASSETS, cvstem_metrics_path, freeY_metrics_path
 
 
 def main(argv=None):
@@ -61,7 +61,7 @@ def main(argv=None):
         if epoch - best_epoch >= 50:
             break
 
-    output = ROOT / "envs" / "assets" / "ncm" / path.parent.parent.name / args.task / path.with_suffix(".pth").name
+    output = ASSETS / "ncm" / path.parent.parent.name / args.task / path.with_suffix(".pth").name
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as directory:
         tmp = Path(directory) / output.name

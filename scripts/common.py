@@ -12,15 +12,16 @@ from envs import ENVS, LEARNED_ENVS
 
 
 ROOT = Path(__file__).resolve().parents[1]
+ASSETS = ROOT / "assets"
 
 
 def cvstem_metrics_path(args):
     filename = f"{args.seed}_{args.lbd}_{args.iota}.npz"
-    return ROOT / "envs" / "assets" / "cvstem_M" / args.task / filename
+    return ASSETS / "cvstem_M" / args.task / filename
 
 def freeY_metrics_path(args):
     filename = f"{args.seed}_{args.lbd}_{args.iota}.npz"
-    return ROOT / "envs" / "assets" / "freeY_M" / args.task / filename
+    return ASSETS / "freeY_M" / args.task / filename
 
 def get_log_path(args):
     date_time = datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d_%H-%M-%S_%f")
