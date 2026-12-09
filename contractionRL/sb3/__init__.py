@@ -1,4 +1,4 @@
-__all__ = ["CVSTEMLQR", "C3M"]
+__all__ = ["CVSTEMLQR", "C3M", "NCMCLFQP"]
 
 
 def __getattr__(name):
@@ -10,4 +10,8 @@ def __getattr__(name):
         from .policy.cvstemlqr_policy import CVSTEMLQR
 
         return CVSTEMLQR
+    if name == "NCMCLFQP":
+        from .policy.ncm_clf_qp_policy import NCMCLFQP
+
+        return NCMCLFQP
     raise AttributeError(name)
