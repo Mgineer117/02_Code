@@ -1,0 +1,5 @@
+{
+  "lbd": 0.5,
+  "contraction_coef": 0.03,
+  "metric_learning_rate": 0.001
+}
