@@ -50,6 +50,9 @@ class InfeasibleMetricError(RuntimeError):
     """The solver certified that the metric synthesis SDP is infeasible."""
 
 
+
+EPS = 1e-2
+
 def synthesize_cvstem_metrics(env, x, *, lbd, dt_W=1.0, iota=1.0, solver=cp.MOSEK):
     """Return one positive-definite metric per sample of x, with shape (N, n, n).
 
@@ -80,7 +83,7 @@ def synthesize_cvstem_metrics(env, x, *, lbd, dt_W=1.0, iota=1.0, solver=cp.MOSE
     for A, B in tqdm(samples, total=len(x), desc="Building CV-STEM LMIs", unit="state"):
         W = cp.Variable((n, n), symmetric=True)
         inverse_metrics.append(W)
-        residual = (W - identity) / dt_W + A @ W + W @ A.T + 2 * lbd * W - 2 * nu * (B @ B.T)
+        residual = (W - identity) / dt_W + A @ W + W @ A.T + 2 * (lbd + EPS) * W - 2 * nu * (B @ B.T)
         constraints.extend([W >> identity, chi * identity >> W, residual << 0])
 
     problem = cp.Problem(cp.Minimize(chi / lbd + iota * nu), constraints)
@@ -127,7 +130,7 @@ def synthesize_freeY_metrics(env, x, *, lbd, dt_W=1.0, iota=1.0, solver=cp.MOSEK
         Y = cp.Variable((env.u_dim, n))
         inverse_metrics.append(W)
         BY = B @ Y
-        residual = (W - identity) / dt_W + A @ W + W @ A.T + 2 * lbd * W + BY + BY.T
+        residual = (W - identity) / dt_W + A @ W + W @ A.T + 2 * (lbd + EPS) * W + BY + BY.T
         constraints.extend([
             W >> identity, chi * identity >> W, residual << 0,
             cp.norm(Y, "fro") <= nu * np.linalg.norm(B, "fro"),
@@ -136,6 +139,8 @@ def synthesize_freeY_metrics(env, x, *, lbd, dt_W=1.0, iota=1.0, solver=cp.MOSEK
     problem = cp.Problem(cp.Minimize(chi / lbd + iota * nu), constraints)
     problem.solve(solver=SparseMosek() if solver == cp.MOSEK else solver, verbose=True)
 
+    if problem.status == cp.INFEASIBLE:
+        raise InfeasibleMetricError("CV-STEM solve returned infeasible")
     if problem.status != cp.OPTIMAL:
         raise RuntimeError(f"Free-Y solve returned {problem.status}")
 
